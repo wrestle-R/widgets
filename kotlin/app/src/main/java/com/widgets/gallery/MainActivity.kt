@@ -257,15 +257,15 @@ class MainActivity : Activity() {
             expanded = true
             render()
         }, top = 8)
-        body.place(actionRow("Feed Activity", "Reels, Shorts, X and Reddit") {
+        body.place(actionRow("Feed Activity", "Reels, Shorts, X and Reddit", R.drawable.ic_panels_top_left) {
             kind = WidgetKind.Feed
             designId = FeedReadings.combined.id
             expanded = true
             render()
         }, top = 8)
-        body.place(actionRow("Check for updates", "Widgets ${updates.version}") {
+        footer.place(actionRow("Check for updates", "Widgets ${updates.version}") {
             updates.check()
-        }, top = 20)
+        })
     }
 
     override fun onDestroy() {
