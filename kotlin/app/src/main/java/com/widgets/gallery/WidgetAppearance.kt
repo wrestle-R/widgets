@@ -3,7 +3,24 @@ package com.widgets.gallery
 import android.content.Context
 import kotlin.math.roundToInt
 
-internal data class Appearance(val opacity: Int = 100, val light: Boolean = false, val design: String = "classic") {
+internal enum class WidgetColor(val title: String, val dark: Int, val light: Int) {
+    Neutral("Neutral", 0xff18181c.toInt(), 0xfff4f4f6.toInt()),
+    Slate("Slate", 0xff192532.toInt(), 0xffe4edf6.toInt()),
+    Plum("Plum", 0xff302135.toInt(), 0xfff1e6f4.toInt()),
+    Sand("Sand", 0xff30251d.toInt(), 0xfff6eadc.toInt());
+
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.name == id } ?: Neutral
+    }
+}
+
+internal data class Appearance(
+    val opacity: Int = 100,
+    val light: Boolean = false,
+    val design: String = "classic",
+    val color: WidgetColor = WidgetColor.Neutral,
+    val minimal: Boolean = false,
+) {
     val alpha: Int get() = (opacity * 255 / 100f).roundToInt()
 }
 
@@ -20,6 +37,8 @@ internal object WidgetAppearance {
             prefs.getInt(id.toString(), MAX_OPACITY).coerceIn(MIN_OPACITY, MAX_OPACITY),
             prefs.getBoolean("light.$id", false),
             prefs.getString("design.$id", "classic").orEmpty(),
+            WidgetColor.fromId(prefs.getString("color.$id", null)),
+            prefs.getBoolean("minimal.$id", false),
         )
     }
 
@@ -29,6 +48,8 @@ internal object WidgetAppearance {
             .putInt(id.toString(), appearance.opacity)
             .putBoolean("light.$id", appearance.light)
             .putString("design.$id", appearance.design)
+            .putString("color.$id", appearance.color.name)
+            .putBoolean("minimal.$id", appearance.minimal)
             .apply()
         UnlockRefresh.enqueue(context, intArrayOf(id), complete = complete)
         return true
@@ -36,7 +57,7 @@ internal object WidgetAppearance {
 
     fun remove(context: Context, ids: IntArray) {
         val editor = prefs(context).edit()
-        ids.forEach { id -> editor.remove(id.toString()).remove("light.$id").remove("design.$id") }
+        ids.forEach { id -> editor.remove(id.toString()).remove("light.$id").remove("design.$id").remove("color.$id").remove("minimal.$id") }
         editor.apply()
     }
 }

@@ -12,7 +12,8 @@ internal enum class FeedSource(val app: String, val label: String, val ink: Int)
     Reels("com.instagram.android", "Reels", 0xffffabd0.toInt()),
     Shorts("com.google.android.youtube", "Shorts", 0xffffb59d.toInt()),
     X("com.twitter.android", "X posts", 0xffb2d6ff.toInt()),
-    Reddit("com.reddit.frontpage", "Reddit posts", 0xffffc191.toInt());
+    Reddit("com.reddit.frontpage", "Reddit posts", 0xffffc191.toInt()),
+    InstagramPosts("com.instagram.android", "Instagram posts", 0xffc6b7ff.toInt());
 
     val design get() = Design(name, label, "Today's $label", ink)
 }
@@ -80,6 +81,18 @@ class FeedCounter : AccessibilityService() {
             source = current
         }
         val nodes = visibleNodes(root)
+        if (current == FeedSource.Reels && nodes.any { resource(it) == "feed_tab" && it.isSelected }) {
+            val fresh = nodes.count { node ->
+                if (resource(node) != "row_feed_profile_header") return@count false
+                val description = label(node)?.takeIf { " posted " in it } ?: return@count false
+                seen.add(FeedSource.InstagramPosts to description.hashCode())
+            }
+            trimSeen()
+            if (fresh > 0) FeedReadings.increment(this, FeedSource.InstagramPosts, fresh)
+            pageIndex = null
+            titleKey = null
+            return
+        }
         if (current == FeedSource.X || current == FeedSource.Reddit) {
             val timeline = nodes.firstOrNull {
                 val id = resource(it)
@@ -101,7 +114,7 @@ class FeedCounter : AccessibilityService() {
                 val bounds = Rect().also(node::getBoundsInScreen)
                 viewport.contains(bounds.centerX(), bounds.centerY()) && seen.add(current to text.hashCode())
             }
-            while (seen.size > 2048) seen.remove(seen.first())
+            trimSeen()
             if (fresh > 0) FeedReadings.increment(this, current, fresh)
             return
         }
@@ -136,6 +149,10 @@ class FeedCounter : AccessibilityService() {
         if (index != null) pageIndex = index
         if (key != null) titleKey = key else if (fresh) titleKey = null
         if (fresh) FeedReadings.increment(this, current, 1)
+    }
+
+    private fun trimSeen() {
+        while (seen.size > 2048) seen.remove(seen.first())
     }
 
     private fun label(node: AccessibilityNodeInfo): String? =

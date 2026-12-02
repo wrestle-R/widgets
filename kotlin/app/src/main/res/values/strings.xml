@@ -4,7 +4,7 @@
     <string name="widget_opacity_value">Background opacity   %1$d%%</string>
     <string name="sleep_name">Sleep</string>
     <string name="sleep_description">Estimated overnight sleep</string>
-    <string name="feed_description">Daily Reels, Shorts, X posts and Reddit posts</string>
+    <string name="feed_description">Daily Instagram posts and Reels, Shorts, X posts and Reddit posts</string>
     <string name="feed_name">Feed Activity</string>
     <string name="feed_tracking_description">Counts visible feed items in Instagram, YouTube, X and Reddit. Only daily totals are saved on this device.</string>
 </resources>

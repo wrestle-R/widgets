@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private var selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var draft: Appearance? = null
     private var restoredScroll: Int? = null
+    private val launcherConfig get() = intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
     private val liveUnlockPermission = 86
 
     override fun attachBaseContext(base: Context) {
@@ -75,15 +76,21 @@ class MainActivity : Activity() {
         designId = savedInstanceState?.getString("designId") ?: "classic"
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
-        onHome = savedInstanceState?.getBoolean("onHome") ?: (intent.action == EDIT_WIDGET)
+        onHome = savedInstanceState?.getBoolean("onHome") ?: (intent.action == EDIT_WIDGET || launcherConfig)
         kind = WidgetKind.entries.firstOrNull { it.name == (savedInstanceState?.getString("kind") ?: intent.action) }
             ?: WidgetKind.Unlocks
         expanded = savedInstanceState?.getBoolean("expanded") ?: WidgetKind.entries.any { it.name == intent.action }
         selectedId = savedInstanceState?.getInt("selectedId")
             ?: intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (launcherConfig && selectedId !in UnlockRefresh.ids(this)) {
+            finish()
+            return
+        }
         if (savedInstanceState?.containsKey("opacity") == true) {
             draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
-                savedInstanceState.getString("draftDesign") ?: "classic")
+                savedInstanceState.getString("draftDesign") ?: "classic",
+                WidgetColor.fromId(savedInstanceState.getString("draftColor")),
+                savedInstanceState.getBoolean("draftMinimal"))
         }
 
         headerRegion = ui.column().apply { setPadding(ui.dp(20), ui.dp(4), ui.dp(20), ui.dp(6)) }
@@ -119,6 +126,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing) return
         reading = Readings.read(this)
         sleepReading = SleepReadings.read(this)
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
@@ -168,6 +176,8 @@ class MainActivity : Activity() {
             outState.putInt("opacity", it.opacity)
             outState.putBoolean("light", it.light)
             outState.putString("draftDesign", it.design)
+            outState.putString("draftColor", it.color.name)
+            outState.putBoolean("draftMinimal", it.minimal)
         }
     }
 
@@ -179,7 +189,7 @@ class MainActivity : Activity() {
         footer.removeAllViews()
         with(ui) {
             headerRegion.place(header())
-            if (!expanded) {
+            if (!expanded && !launcherConfig) {
                 headerRegion.place(equalRow(listOf(
                     button("Gallery", selected = !onHome, quiet = true) { showGallery() },
                     button("On home", selected = onHome, quiet = true) { showHome() },
@@ -258,7 +268,7 @@ class MainActivity : Activity() {
             expanded = true
             render()
         }, top = 8)
-        body.place(actionRow("Feed Activity", "Reels, Shorts, X and Reddit", R.drawable.ic_panels_top_left) {
+        body.place(actionRow("Feed Activity", "Instagram, YouTube, X and Reddit", R.drawable.ic_panels_top_left) {
             kind = WidgetKind.Feed
             designId = FeedReadings.combined.id
             expanded = true
@@ -317,7 +327,7 @@ class MainActivity : Activity() {
             selectedId = it
             draft = null
         }
-        if (placed.size > 1) {
+        if (placed.size > 1 && !launcherConfig) {
             placed.chunked(2).forEach { row ->
                 body.place(equalRow(row.map { widgetId ->
                     val savedDesign = WidgetAppearance.read(this@MainActivity, widgetId).design
@@ -349,16 +359,36 @@ class MainActivity : Activity() {
             button("Light widget", selected = appearance.light) { changeDraft(appearance.copy(light = true)) },
         )), top = 12)
 
+        body.place(actionRow("Background color", appearance.color.title) {
+            val colors = WidgetColor.entries
+            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Background color")
+                .setSingleChoiceItems(colors.map { it.title }.toTypedArray(), appearance.color.ordinal) { dialog, which ->
+                    dialog.dismiss()
+                    changeDraft(appearance.copy(color = colors[which]))
+                })
+        }, top = 10)
+        body.place(actionRow("Layout", if (appearance.minimal) "Minimal" else "Detailed") {
+            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Layout")
+                .setSingleChoiceItems(arrayOf("Detailed", "Minimal"), if (appearance.minimal) 1 else 0) { dialog, which ->
+                    dialog.dismiss()
+                    changeDraft(appearance.copy(minimal = which == 1))
+                })
+        }, top = 8)
+
         val opacity = text(getString(R.string.widget_opacity_value, appearance.opacity), 14)
         body.place(opacity, top = 16)
         val save = button("Save appearance", primary = true) {
-            val change = draft ?: return@button
-            val updated = WidgetAppearance.save(this@MainActivity, id, change)
+            val updated = WidgetAppearance.save(this@MainActivity, id, draft ?: saved)
+            if (launcherConfig && updated) {
+                setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+                finish()
+                return@button
+            }
             draft = null
             render(preserveScroll = true)
             Toast.makeText(this@MainActivity, if (updated) "Appearance saved" else "Widget removed", Toast.LENGTH_SHORT).show()
         }
-        save.isEnabled = appearance != saved
+        save.isEnabled = launcherConfig || appearance != saved
         body.place(SeekBar(this@MainActivity).apply {
             min = WidgetAppearance.MIN_OPACITY
             max = WidgetAppearance.MAX_OPACITY
@@ -374,13 +404,13 @@ class MainActivity : Activity() {
                     draft = change
                     opacity.text = getString(R.string.widget_opacity_value, value)
                     updatePreview(preview, change, size, reading)
-                    save.isEnabled = change != saved
+                    save.isEnabled = launcherConfig || change != saved
                 }
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
         }, top = 2)
-        if (kind == WidgetKind.Unlocks) {
+        if (kind == WidgetKind.Unlocks && !launcherConfig) {
             body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
             body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
                 if (LiveUnlockService.running) {
@@ -559,7 +589,7 @@ class MainActivity : Activity() {
     }
 
     private fun sample(kind: WidgetKind): Reading {
-        if (kind == WidgetKind.Feed) return Reading(36, listOf(14, 9, 8, 5), "Today", isFeed = true)
+        if (kind == WidgetKind.Feed) return Reading(43, listOf(14, 9, 8, 5, 7), "Today", isFeed = true)
         if (kind == WidgetKind.Unlocks) return Reading.sample
         val wake = java.time.LocalDate.now().atTime(7, 0).atZone(java.time.ZoneId.systemDefault())
         val estimate = SleepEstimate(
