@@ -35,12 +35,16 @@ internal object FeedReadings {
     }
 
     fun read(context: Context): Reading {
-        val prefs = prefs(context)
-        val today = LocalDate.now().toString() == prefs.getString("day", null)
-        val counts = FeedSource.entries.map { if (today) prefs.getInt(it.name, 0) else 0 }
-        return Reading(if (today || FeedCounter.connected) counts.sum() else null, counts,
-            if (FeedCounter.connected) "Today" else "Tracking off", isFeed = true)
+        return readFeedDay(prefs(context).all, LocalDate.now(), FeedCounter.connected)
     }
+}
+
+// Read the date and counters from one snapshot, including during a midnight rollover.
+internal fun readFeedDay(saved: Map<String, *>, date: LocalDate, tracking: Boolean): Reading {
+    val today = saved["day"] == date.toString()
+    val counts = FeedSource.entries.map { if (today) saved[it.name] as? Int ?: 0 else 0 }
+    return Reading(if (today || tracking) counts.sum() else null, counts,
+        if (tracking) "Today" else "Tracking off", isFeed = true)
 }
 
 class FeedCounter : AccessibilityService() {
