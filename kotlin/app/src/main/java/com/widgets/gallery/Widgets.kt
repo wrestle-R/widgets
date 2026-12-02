@@ -74,12 +74,16 @@ internal object Readings {
             AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName
         ) == AppOpsManager.MODE_ALLOWED
 
-    fun read(context: Context): Reading {
+    fun read(
+        context: Context,
+        day: LocalDate = LocalDate.now(),
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Reading {
         if (!hasUsageAccess(context)) return Reading(null, emptyList(), "Enable Usage Access")
-        val zone = ZoneId.systemDefault()
-        val midnight = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val now = System.currentTimeMillis()
-        val events = usageEvents(context, midnight, now, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
+        val midnight = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = minOf(now.toEpochMilli(), day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+        val events = usageEvents(context, midnight, end, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
             ?: return Reading(null, emptyList(), "Unlock count unavailable")
 
         val buckets = IntArray(8)
@@ -156,7 +160,7 @@ abstract class GalleryWidget : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         if (kind == WidgetKind.Unlocks) LiveUnlockService.stop(context)
-        if (UnlockRefresh.ids(context).isEmpty()) {
+        if (UnlockRefresh.ids(context).isEmpty() && !Readings.hasUsageAccess(context)) {
             context.getSystemService(JobScheduler::class.java).cancel(UnlockRefresh.JOB_ID)
         }
     }
@@ -194,7 +198,7 @@ internal object UnlockRefresh {
 
     fun schedule(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
-        if (scheduler.getPendingJob(JOB_ID) == null && ids(context).isNotEmpty()) {
+        if (scheduler.getPendingJob(JOB_ID) == null && (ids(context).isNotEmpty() || Readings.hasUsageAccess(context))) {
             scheduler.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, UnlockRefreshJob::class.java))
                 .setPeriodic(TimeUnit.MINUTES.toMillis(15))
                 .setPersisted(true)
@@ -223,12 +227,17 @@ internal object UnlockRefresh {
     private fun refresh(context: Context, targets: IntArray?) {
         val manager = AppWidgetManager.getInstance(context)
         if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return
+        val history = if (targets == null && Readings.hasUsageAccess(context)) DailyHistory.capture(context) else null
         val widgets = WidgetKind.entries.associateWith { it.ids(context) }
         frames.keys.retainAll(widgets.values.flatMap { it.asList() }.toSet())
         for ((kind, ids) in widgets) {
             val updates = if (targets == null) ids.asList() else ids.filter(targets::contains)
             if (updates.isEmpty()) continue
-            val reading = kind.read(context)
+            val reading = when (kind) {
+                WidgetKind.Unlocks -> history?.first
+                WidgetKind.Sleep -> history?.second
+                WidgetKind.Feed -> null
+            } ?: kind.read(context)
             for (id in updates) {
                 val click = PendingIntent.getActivity(context, id,
                     Intent(context, MainActivity::class.java).setAction(EDIT_WIDGET)

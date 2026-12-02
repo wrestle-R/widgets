@@ -25,19 +25,44 @@ internal object FeedReadings {
 
     fun increment(context: Context, source: FeedSource, amount: Int) {
         val prefs = prefs(context)
-        val day = LocalDate.now().toString()
+        val today = LocalDate.now()
+        val day = today.toString()
+        val previousDay = prefs.getString("day", null)
         val edit = prefs.edit()
-        val current = if (prefs.getString("day", null) == day) prefs.getInt(source.name, 0)
-            else { edit.clear(); 0 }
+        val current = if (previousDay == day) {
+            prefs.getInt(source.name, 0)
+        } else {
+            if (previousDay != null && prefs.contains(FeedSource.Reels.name)) {
+                edit.putInt("reels.$previousDay", prefs.getInt(FeedSource.Reels.name, 0))
+            }
+            FeedSource.entries.forEach { edit.remove(it.name) }
+            trimHistoryKeys(prefs.all.keys, today, "reels.").forEach(edit::remove)
+            0
+        }
         edit.putString("day", day).putInt(source.name, current + amount).apply()
         val ids = WidgetKind.Feed.ids(context)
         if (ids.isNotEmpty()) UnlockRefresh.enqueue(context, ids)
     }
 
+    fun reelHistory(context: Context, today: LocalDate): Map<LocalDate, Int> =
+        recordedReels(prefs(context).all, today, FeedCounter.connected)
+
     fun read(context: Context): Reading {
         return readFeedDay(prefs(context).all, LocalDate.now(), FeedCounter.connected)
     }
 }
+
+internal fun recordedReels(saved: Map<String, *>, today: LocalDate, tracking: Boolean): Map<LocalDate, Int> =
+    buildMap {
+        for (date in historyDates(today, HISTORY_DAYS)) {
+            val count = if (saved["day"] == date.toString()) {
+                saved[FeedSource.Reels.name] as? Int ?: if (date == today && tracking) 0 else null
+            } else {
+                saved["reels.$date"] as? Int ?: if (date == today && tracking) 0 else null
+            }
+            if (count != null) put(date, count)
+        }
+    }
 
 // Read the date and counters from one snapshot, including during a midnight rollover.
 internal fun readFeedDay(saved: Map<String, *>, date: LocalDate, tracking: Boolean): Reading {

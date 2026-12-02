@@ -28,6 +28,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Toast
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.UUID
 import kotlin.math.min
 
@@ -49,6 +53,10 @@ class MainActivity : Activity() {
     private val previewSize: SizeF
         get() = SizeF(columns * 62f, rows * 62f)
     private var onHome = false
+    private var onDashboard = false
+    private val historyRanges = listOf(7, 30, HISTORY_DAYS)
+    private var historyRange = historyRanges.first()
+    private var selectedDayOffset = 0
     private var expanded = false
     private var backRegistered = false
     private val backCallback by lazy { OnBackInvokedCallback { showGallery() } }
@@ -77,6 +85,9 @@ class MainActivity : Activity() {
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
         onHome = savedInstanceState?.getBoolean("onHome") ?: (intent.action == EDIT_WIDGET || launcherConfig)
+        onDashboard = savedInstanceState?.getBoolean("onDashboard") == true
+        historyRange = savedInstanceState?.getInt("historyRange")?.takeIf { it in historyRanges } ?: 7
+        selectedDayOffset = (savedInstanceState?.getInt("selectedDayOffset") ?: 0).coerceIn(0, historyRange - 1)
         kind = WidgetKind.entries.firstOrNull { it.name == (savedInstanceState?.getString("kind") ?: intent.action) }
             ?: WidgetKind.Unlocks
         expanded = savedInstanceState?.getBoolean("expanded") ?: WidgetKind.entries.any { it.name == intent.action }
@@ -132,7 +143,7 @@ class MainActivity : Activity() {
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
         LiveUnlockService.ensureStarted(this)
         UnlockRefresh.schedule(this)
-        UnlockRefresh.enqueue(this)
+        refreshHistory()
         render(preserveScroll = true)
     }
 
@@ -169,6 +180,9 @@ class MainActivity : Activity() {
         outState.putInt("columns", columns)
         outState.putInt("rows", rows)
         outState.putBoolean("onHome", onHome)
+        outState.putBoolean("onDashboard", onDashboard)
+        outState.putInt("historyRange", historyRange)
+        outState.putInt("selectedDayOffset", selectedDayOffset)
         outState.putBoolean("expanded", expanded)
         outState.putInt("scrollY", scroll.scrollY)
         outState.putInt("selectedId", selectedId)
@@ -191,8 +205,9 @@ class MainActivity : Activity() {
             headerRegion.place(header())
             if (!expanded && !launcherConfig) {
                 headerRegion.place(equalRow(listOf(
-                    button("Gallery", selected = !onHome, quiet = true) { showGallery() },
+                    button("Gallery", selected = !onHome && !onDashboard, quiet = true) { showGallery() },
                     button("On home", selected = onHome, quiet = true) { showHome() },
+                    button("Dashboard", selected = onDashboard, quiet = true) { showDashboard() },
                 )), top = 6)
             }
             body = content
@@ -200,6 +215,7 @@ class MainActivity : Activity() {
         when {
             expanded -> renderDetails()
             onHome -> renderHome()
+            onDashboard -> renderDashboard()
             else -> renderGallery()
         }
         footer.visibility = if (footer.childCount == 0) View.GONE else View.VISIBLE
@@ -239,16 +255,96 @@ class MainActivity : Activity() {
     }
 
     private fun showGallery() {
-        if (!expanded && !onHome) return
+        if (!expanded && !onHome && !onDashboard) return
         expanded = false
         onHome = false
+        onDashboard = false
         render()
     }
 
     private fun showHome() {
         if (onHome) return
         onHome = true
+        onDashboard = false
         render()
+    }
+
+    private fun showDashboard() {
+        if (onDashboard) return
+        onHome = false
+        onDashboard = true
+        render()
+        refreshHistory()
+    }
+
+    private fun refreshHistory() {
+        UnlockRefresh.enqueue(this) {
+            runOnUiThread {
+                if (onDashboard && !isFinishing && !isDestroyed) render(preserveScroll = true)
+            }
+        }
+    }
+
+    private fun renderDashboard() = with(ui) {
+        val today = LocalDate.now()
+        val days = DailyHistory.read(this@MainActivity, today, historyRange)
+        val selected = days.lastIndex - selectedDayOffset
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+        val number = NumberFormat.getIntegerInstance()
+
+        body.place(text("History", 32, heading = true))
+        body.place(equalRow(historyRanges.map { range ->
+            button("$range days", selected = historyRange == range) {
+                historyRange = range
+                selectedDayOffset = selectedDayOffset.coerceAtMost(range - 1)
+                render(preserveScroll = true)
+            }
+        }), top = 12)
+        body.place(LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(button("‹", quiet = true) { selectHistoryDay(selectedDayOffset + 1) }.apply {
+                contentDescription = "Previous day"
+                isEnabled = selected > 0
+            }, LinearLayout.LayoutParams(dp(50), -2))
+            val dayLabel = if (selected == days.lastIndex) "Today" else days[selected].date.format(date)
+            addView(text(dayLabel, 15).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("›", quiet = true) { selectHistoryDay(selectedDayOffset - 1) }.apply {
+                contentDescription = "Next day"
+                isEnabled = selected < days.lastIndex
+            }, LinearLayout.LayoutParams(dp(50), -2))
+        }, top = 4)
+
+        fun metric(title: String, values: List<Int?>, format: (Int) -> String) {
+            val recorded = values.count { it != null }
+            val result = values[selected]?.let(format) ?: "No reading"
+            body.place(column().apply {
+                background = shape(panel, 16)
+                setPadding(dp(14), dp(12), dp(14), dp(10))
+                place(text(title, 14, muted))
+                place(text(result, 26, heading = true), top = 2)
+                place(HistoryChart(this@MainActivity, values, selected, accent, muted, line) { index ->
+                    selectHistoryDay(days.lastIndex - index)
+                }.apply {
+                    contentDescription = "$title, $recorded of $historyRange days recorded"
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }, top = 8, height = 44)
+            }, top = 8)
+        }
+        metric("Sleep estimate", days.map { it.sleepMinutes }) { "${it / 60}h ${it % 60}m" }
+        metric("Instagram Reels", days.map { it.reels }, number::format)
+        metric("Phone unlocks", days.map { it.unlocks }, number::format)
+        if (!Readings.hasUsageAccess(this@MainActivity)) {
+            body.place(button("Enable Usage Access") { askForUsageAccess() }, top = 12)
+        }
+        if (!FeedCounter.connected) {
+            body.place(button("Enable Reel tracking") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, top = 8)
+        }
+    }
+
+    private fun selectHistoryDay(offset: Int) {
+        if (offset == selectedDayOffset) return
+        selectedDayOffset = offset
+        render(preserveScroll = true)
     }
 
     @SuppressLint("GestureBackNavigation") // Android 13 and later use the registered callback.
@@ -559,7 +655,9 @@ class MainActivity : Activity() {
 
     private fun askForUsageAccess() {
         AlertDialog.Builder(this).setTitle("Usage Access")
-            .setMessage(if (kind == WidgetKind.Sleep)
+            .setMessage(if (onDashboard)
+                "Allow Usage Access so Widgets can count unlocks and estimate sleep from phone activity."
+            else if (kind == WidgetKind.Sleep)
                 "Allow Usage Access so Widgets can estimate sleep from screen and unlock events on this device."
             else "Allow Usage Access so Widgets can count today’s lock-screen events on this device.")
             .setNegativeButton("Cancel", null)
