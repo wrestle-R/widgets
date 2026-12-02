@@ -33,7 +33,7 @@ class LiveUnlockService : Service() {
             .setOngoing(true)
             .build())
 
-        if (!Readings.hasUsageAccess(this) || UnlockRefresh.ids(this).isEmpty()) {
+        if (!Readings.hasUsageAccess(this) || WidgetKind.Unlocks.ids(this).isEmpty()) {
             stopSelf()
             return START_NOT_STICKY
         }

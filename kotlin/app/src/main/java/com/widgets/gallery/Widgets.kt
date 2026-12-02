@@ -1,5 +1,6 @@
 package com.widgets.gallery
 
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.app.Application
 import android.app.PendingIntent
@@ -20,6 +21,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.os.UserManager
 import android.util.SizeF
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -51,9 +53,14 @@ internal object Catalog {
     }
 }
 
-internal data class Reading(val count: Int?, val buckets: List<Int>, val label: String) {
+internal data class Reading(
+    val count: Int?, val buckets: List<Int>, val label: String,
+    val sleep: SleepEstimate? = null, val isSleep: Boolean = false,
+) {
+    val value: String get() = sleep?.duration ?: count?.toString() ?: "—"
     val accessibilityLabel: String
-        get() = if (count == null) "Phone unlocks. $label" else "$count phone unlocks today"
+        get() = if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
+            ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today"
 
     companion object {
         val sample = Reading(85, listOf(0, 2, 16, 21, 19, 14, 9, 4), "Unlocks today")
@@ -72,17 +79,8 @@ internal object Readings {
         val zone = ZoneId.systemDefault()
         val midnight = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
         val now = System.currentTimeMillis()
-        val stats = context.getSystemService(UsageStatsManager::class.java)
-        val events = try {
-            if (Build.VERSION.SDK_INT >= 35) {
-                stats.queryEvents(android.app.usage.UsageEventsQuery.Builder(midnight, now)
-                    .setEventTypes(UsageEvents.Event.KEYGUARD_HIDDEN).build())
-            } else {
-                stats.queryEvents(midnight, now)
-            }
-        } catch (_: SecurityException) {
-            null
-        } ?: return Reading(null, emptyList(), "Unlock count unavailable")
+        val events = usageEvents(context, midnight, now, intArrayOf(UsageEvents.Event.KEYGUARD_HIDDEN))
+            ?: return Reading(null, emptyList(), "Unlock count unavailable")
 
         val buckets = IntArray(8)
         val event = UsageEvents.Event()
@@ -96,16 +94,38 @@ internal object Readings {
     }
 }
 
+// Callers supply UsageEvents.Event constants from their respective event filters.
+@SuppressLint("WrongConstant")
+internal fun usageEvents(context: Context, start: Long, end: Long, types: IntArray): UsageEvents? {
+    if (end <= start) return null
+    val stats = context.getSystemService(UsageStatsManager::class.java)
+    return try {
+        if (Build.VERSION.SDK_INT >= 35) {
+            stats.queryEvents(android.app.usage.UsageEventsQuery.Builder(start, end)
+                .setEventTypes(*types).build())
+        } else stats.queryEvents(start, end)
+    } catch (_: SecurityException) {
+        null
+    }
+}
+
 internal const val PIN_UNLOCKS_WIDGET = "com.widgets.gallery.PIN_UNLOCKS_WIDGET"
 internal const val EXTRA_DESIGN = "design"
 internal const val EXTRA_LIGHT = "light"
 
-class UnlocksWidget : AppWidgetProvider() {
+class UnlocksWidget : GalleryWidget()
+class SleepWidget : GalleryWidget()
+
+abstract class GalleryWidget : AppWidgetProvider() {
+    private val kind get() = if (this is SleepWidget) WidgetKind.Sleep else WidgetKind.Unlocks
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == PIN_UNLOCKS_WIDGET) {
             val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-            val design = Catalog.design(context, intent.getStringExtra(EXTRA_DESIGN).orEmpty())
-            WidgetAppearance.save(context, id, Appearance(light = intent.getBooleanExtra(EXTRA_LIGHT, false), design = design.id))
+            val design = kind.design(context, intent.getStringExtra(EXTRA_DESIGN).orEmpty())
+            val pending = goAsync()
+            if (!WidgetAppearance.save(context, id,
+                    Appearance(light = intent.getBooleanExtra(EXTRA_LIGHT, false), design = design.id)
+                ) { pending.finish() }) pending.finish()
         } else {
             super.onReceive(context, intent)
         }
@@ -113,7 +133,7 @@ class UnlocksWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         UnlockRefresh.schedule(context)
-        refresh(context, null)
+        refresh(context, ids)
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
@@ -130,12 +150,27 @@ class UnlocksWidget : AppWidgetProvider() {
     }
 
     override fun onDisabled(context: Context) {
-        context.getSystemService(JobScheduler::class.java).cancel(UnlockRefresh.JOB_ID)
-        LiveUnlockService.stop(context)
+        if (kind == WidgetKind.Unlocks) LiveUnlockService.stop(context)
+        if (UnlockRefresh.ids(context).isEmpty()) {
+            context.getSystemService(JobScheduler::class.java).cancel(UnlockRefresh.JOB_ID)
+        }
     }
+}
+
+internal enum class WidgetKind(val title: String, val provider: Class<out GalleryWidget>) {
+    Unlocks("App Unlocks", UnlocksWidget::class.java),
+    Sleep("Sleep", SleepWidget::class.java);
+
+    fun component(context: Context) = ComponentName(context, provider)
+    fun ids(context: Context): IntArray = AppWidgetManager.getInstance(context).getAppWidgetIds(component(context))
+    fun design(context: Context, id: String): Design =
+        if (this == Sleep) sleepDesign else Catalog.design(context, id)
+
+    fun read(context: Context): Reading =
+        if (this == Sleep) SleepReadings.read(context) else Readings.read(context)
 
     companion object {
-        fun component(context: Context) = ComponentName(context, UnlocksWidget::class.java)
+        private val sleepDesign = Design("sleep", "Sleep", "Estimated overnight sleep", 0xffd9c6ff.toInt())
     }
 }
 
@@ -166,40 +201,49 @@ internal object UnlockRefresh {
         }
     }, delayMillis, TimeUnit.MILLISECONDS)
 
-    fun ids(context: Context): IntArray = AppWidgetManager.getInstance(context)
-        .getAppWidgetIds(UnlocksWidget.component(context))
+    fun ids(context: Context): IntArray = WidgetKind.entries.flatMap { it.ids(context).asList() }.toIntArray()
+
+    private data class Frame(val reading: Reading, val appearance: Appearance, val options: Map<String, Any?>, val sleepInterval: String?)
+    private val frames = mutableMapOf<Int, Frame>()
 
     private fun refresh(context: Context, targets: IntArray?) {
         val manager = AppWidgetManager.getInstance(context)
-        val active = ids(context)
-        val updates = targets?.filter(active::contains)?.toIntArray() ?: active
-        if (updates.isEmpty()) return
-
-        val reading = Readings.read(context)
-        val click = PendingIntent.getActivity(context, 0,
-            Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        for (id in updates) {
-            val appearance = WidgetAppearance.read(context, id)
-            val design = Catalog.design(context, appearance.design)
-            val options = manager.getAppWidgetOptions(id)
-            fun render(size: SizeF) = previewWidget(context, design, reading, appearance, size).apply {
-                setOnClickPendingIntent(R.id.widget_art, click)
+        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return
+        val widgets = WidgetKind.entries.associateWith { it.ids(context) }
+        frames.keys.retainAll(widgets.values.flatMap { it.asList() }.toSet())
+        for ((kind, ids) in widgets) {
+            val updates = if (targets == null) ids.asList() else ids.filter(targets::contains)
+            if (updates.isEmpty()) continue
+            val reading = kind.read(context)
+            val click = PendingIntent.getActivity(context, kind.ordinal,
+                Intent(context, MainActivity::class.java).setAction(kind.name), PendingIntent.FLAG_IMMUTABLE)
+            for (id in updates) {
+                val appearance = WidgetAppearance.read(context, id)
+                val options = manager.getAppWidgetOptions(id)
+                @Suppress("DEPRECATION")
+                val frame = Frame(reading, appearance, options.keySet().associateWith { options.get(it) }, reading.sleep?.interval)
+                if (frames[id] == frame) continue
+                val design = kind.design(context, appearance.design)
+                fun render(size: SizeF) = previewWidget(context, design, reading, appearance, size).apply {
+                    setOnClickPendingIntent(R.id.widget_art, click)
+                }
+                val sizes = if (Build.VERSION.SDK_INT >= 31) sizes(options) else emptyList()
+                val views = if (Build.VERSION.SDK_INT >= 31 && sizes.isNotEmpty()) {
+                    RemoteViews(sizes.associateWith(::render))
+                } else {
+                    val portrait = SizeF(
+                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 64).coerceAtLeast(32).toFloat(),
+                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 64).coerceAtLeast(32).toFloat(),
+                    )
+                    val landscape = SizeF(
+                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 64).coerceAtLeast(32).toFloat(),
+                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64).coerceAtLeast(32).toFloat(),
+                    )
+                    RemoteViews(render(landscape), render(portrait))
+                }
+                manager.updateAppWidget(id, views)
+                frames[id] = frame
             }
-            val sizes = if (Build.VERSION.SDK_INT >= 31) sizes(options) else emptyList()
-            val views = if (Build.VERSION.SDK_INT >= 31 && sizes.isNotEmpty()) {
-                RemoteViews(sizes.associateWith(::render))
-            } else {
-                val portrait = SizeF(
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 64).coerceAtLeast(32).toFloat(),
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 64).coerceAtLeast(32).toFloat(),
-                )
-                val landscape = SizeF(
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 64).coerceAtLeast(32).toFloat(),
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64).coerceAtLeast(32).toFloat(),
-                )
-                RemoteViews(render(landscape), render(portrait))
-            }
-            manager.updateAppWidget(id, views)
         }
     }
 
@@ -212,15 +256,27 @@ internal object UnlockRefresh {
 
 class UnlockRefreshJob : JobService() {
     private var work: java.util.concurrent.Future<*>? = null
+    private var active: JobParameters? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        work = UnlockRefresh.enqueue(this) { jobFinished(params, false) }
+        active = params
+        work = UnlockRefresh.enqueue(this) {
+            mainExecutor.execute {
+                if (active === params) {
+                    active = null
+                    work = null
+                    jobFinished(params, false)
+                }
+            }
+        }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        active = null
         work?.cancel(false)
-        return false
+        work = null
+        return true
     }
 }
 
@@ -228,7 +284,7 @@ class UnlockDateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> Unit
+            Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED -> Unit
             else -> return
         }
         val pending = goAsync()

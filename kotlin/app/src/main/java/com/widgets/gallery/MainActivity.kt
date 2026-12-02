@@ -33,12 +33,15 @@ import kotlin.math.min
 
 class MainActivity : Activity() {
     private val ui by lazy { GalleryStyle(this) }
+    private val updates by lazy { UpdatePrompt(this, ::showPicker) }
     private val manager by lazy { AppWidgetManager.getInstance(this) }
     private lateinit var scroll: ScrollView
     private lateinit var headerRegion: LinearLayout
     private lateinit var footer: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var body: LinearLayout
+    private var kind = WidgetKind.Unlocks
+    private var sleepReading = Reading(null, emptyList(), "No estimate yet", isSleep = true)
     private var designId = "classic"
     private var columns = 2
     private var rows = 2
@@ -67,12 +70,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updates.restore(savedInstanceState)
         restoredScroll = savedInstanceState?.getInt("scrollY")
         designId = savedInstanceState?.getString("designId") ?: "classic"
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
         onHome = savedInstanceState?.getBoolean("onHome") ?: false
-        expanded = savedInstanceState?.getBoolean("expanded") ?: false
+        expanded = savedInstanceState?.getBoolean("expanded") ?: (intent.action == WidgetKind.Sleep.name)
+        kind = if ((savedInstanceState?.getString("kind") ?: intent.action) == WidgetKind.Sleep.name)
+            WidgetKind.Sleep else WidgetKind.Unlocks
         selectedId = savedInstanceState?.getInt("selectedId") ?: AppWidgetManager.INVALID_APPWIDGET_ID
         if (savedInstanceState?.containsKey("opacity") == true) {
             draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
@@ -113,6 +119,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         reading = Readings.read(this)
+        sleepReading = SleepReadings.read(this)
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
         UnlockRefresh.schedule(this)
         UnlockRefresh.enqueue(this)
@@ -131,7 +138,7 @@ class MainActivity : Activity() {
             askForUsageAccess()
             return
         }
-        if (UnlockRefresh.ids(this).isEmpty()) return
+        if (WidgetKind.Unlocks.ids(this).isEmpty()) return
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), liveUnlockPermission)
@@ -145,6 +152,8 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        updates.save(outState)
+        outState.putString("kind", kind.name)
         outState.putString("designId", designId)
         outState.putInt("columns", columns)
         outState.putInt("rows", rows)
@@ -237,36 +246,59 @@ class MainActivity : Activity() {
 
     private fun renderGallery() = with(ui) {
         body.place(actionRow("App Unlocks", "Daily phone unlocks", R.drawable.ic_lock_keyhole) {
+            kind = WidgetKind.Unlocks
             expanded = true
             render()
         }, top = 6)
+        body.place(actionRow("Sleep", "Estimated overnight sleep", R.drawable.ic_moon) {
+            kind = WidgetKind.Sleep
+            expanded = true
+            render()
+        }, top = 8)
+        body.place(actionRow("Check for updates", "Widgets ${updates.version}") {
+            updates.check()
+        }, top = 20)
+    }
+
+    override fun onDestroy() {
+        updates.close()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        updates.onResult(request, result)
     }
 
     private fun renderDetails() = with(ui) {
-        val design = Catalog.design(this@MainActivity, designId)
+        val design = kind.design(this@MainActivity, designId)
         val appearance = Appearance(light = !dark, design = design.id)
-        val useSample = reading.count == null
+        val actual = if (kind == WidgetKind.Sleep) sleepReading else reading
+        val useSample = actual.count == null && actual.sleep == null
         val preview = ImageView(this@MainActivity)
         val size = previewSize
-        updatePreview(preview, appearance, size, if (useSample) Reading.sample else reading)
-        body.place(text("App Unlocks", 34, heading = true))
-        body.place(text("Daily phone unlocks", 15, muted), top = 4)
+        updatePreview(preview, appearance, size, if (useSample) sample(kind) else actual)
+        body.place(text(kind.title, 34, heading = true))
+        body.place(text(if (kind == WidgetKind.Sleep) "Estimated from overnight phone activity"
+            else "Daily phone unlocks", 15, muted), top = 4)
         body.place(previewStage(preview, appearance, size, useSample), top = 16, height = stageHeight())
-        showPreviewControls(design.id) {
+        showPreviewControls(kind, design.id) {
             designId = it
             render(preserveScroll = true)
         }
+        if (kind == WidgetKind.Sleep) sleepControls()
         if (!Readings.hasUsageAccess(this@MainActivity)) {
             body.place(button("Enable Usage Access", quiet = true) { askForUsageAccess() }, top = 8)
         }
-        footer.place(button("Add to home", primary = true) { pin(design, appearance) })
+        footer.place(button("Add to home", primary = true) { pin(kind, design, appearance) })
     }
 
     private fun renderHome() = with(ui) {
         val placed = UnlockRefresh.ids(this@MainActivity).sorted()
         body.place(text("On your home screen", 32, heading = true))
         if (placed.isEmpty()) {
-            body.place(text("Add App Unlocks to customize it here.", 15, muted), top = 10)
+            body.place(text("Add a widget to customize it here.", 15, muted), top = 10)
             body.place(button("Browse designs", primary = true) { showGallery() }, top = 16)
             return@with
         }
@@ -275,20 +307,22 @@ class MainActivity : Activity() {
             selectedId = it
             draft = null
         }
-        body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
-        body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
-            if (LiveUnlockService.running) {
-                LiveUnlockService.stop(this@MainActivity)
-                render(preserveScroll = true)
-            } else {
-                enableLiveUnlocks()
-            }
-        }, top = 8)
+        if (WidgetKind.Unlocks.ids(this@MainActivity).isNotEmpty()) {
+            body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
+            body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
+                if (LiveUnlockService.running) {
+                    LiveUnlockService.stop(this@MainActivity)
+                    render(preserveScroll = true)
+                } else {
+                    enableLiveUnlocks()
+                }
+            }, top = 8)
+        }
         if (placed.size > 1) {
             placed.chunked(2).forEach { row ->
                 body.place(equalRow(row.map { widgetId ->
                     val savedDesign = WidgetAppearance.read(this@MainActivity, widgetId).design
-                    val name = Catalog.design(this@MainActivity, savedDesign).title
+                    val name = placedKind(widgetId).design(this@MainActivity, savedDesign).title
                     button("${placed.indexOf(widgetId) + 1} · $name", selected = widgetId == id) {
                         if (selectedId != widgetId) {
                             selectedId = widgetId
@@ -300,13 +334,17 @@ class MainActivity : Activity() {
             }
         }
 
-        val saved = WidgetAppearance.read(this@MainActivity, id)
+        val kind = placedKind(id)
+        val reading = if (kind == WidgetKind.Sleep) sleepReading else reading
+        val saved = WidgetAppearance.read(this@MainActivity, id).let {
+            it.copy(design = kind.design(this@MainActivity, it.design).id)
+        }
         val appearance = draft ?: saved
         val preview = ImageView(this@MainActivity)
         val size = previewSize
         updatePreview(preview, appearance, size, reading)
         body.place(previewStage(preview, appearance, size), top = 16, height = stageHeight())
-        showPreviewControls(appearance.design) { changeDraft(appearance.copy(design = it)) }
+        showPreviewControls(kind, appearance.design) { changeDraft(appearance.copy(design = it)) }
         body.place(equalRow(listOf(
             button("Dark widget", selected = !appearance.light) { changeDraft(appearance.copy(light = false)) },
             button("Light widget", selected = appearance.light) { changeDraft(appearance.copy(light = true)) },
@@ -346,7 +384,11 @@ class MainActivity : Activity() {
         footer.place(save)
     }
 
-    private fun showPreviewControls(current: String, select: (String) -> Unit) = with(ui) {
+    private fun showPreviewControls(kind: WidgetKind, current: String, select: (String) -> Unit) = with(ui) {
+        if (kind == WidgetKind.Sleep) {
+            body.place(actionRow("Preview size", "$columns × $rows") { chooseSize() }, top = 12)
+            return@with
+        }
         val choices = Catalog.designs(this@MainActivity)
         val currentDesign = Catalog.design(this@MainActivity, current)
         body.place(equalRow(listOf(
@@ -414,7 +456,7 @@ class MainActivity : Activity() {
     }
 
     private fun updatePreview(view: ImageView, appearance: Appearance, size: SizeF, reading: Reading) {
-        val design = Catalog.design(this, appearance.design)
+        val design = (if (reading.isSleep) WidgetKind.Sleep else WidgetKind.Unlocks).design(this, appearance.design)
         view.setImageBitmap(UnlockArt.bitmap(size, design, reading, appearance))
         view.contentDescription = reading.accessibilityLabel
     }
@@ -475,8 +517,10 @@ class MainActivity : Activity() {
     }
 
     private fun askForUsageAccess() {
-        AlertDialog.Builder(this).setTitle("Phone unlocks")
-            .setMessage("Allow Usage Access so Widgets can count today’s lock-screen events on this device.")
+        AlertDialog.Builder(this).setTitle("Usage Access")
+            .setMessage(if (kind == WidgetKind.Sleep)
+                "Allow Usage Access so Widgets can estimate sleep from screen and unlock events on this device."
+            else "Allow Usage Access so Widgets can count today’s lock-screen events on this device.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Open settings") { _, _ ->
                 try {
@@ -487,14 +531,45 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun pin(design: Design, appearance: Appearance) {
+    private fun placedKind(id: Int) =
+        if (id in WidgetKind.Sleep.ids(this)) WidgetKind.Sleep else WidgetKind.Unlocks
+
+    private fun sample(kind: WidgetKind): Reading {
+        if (kind == WidgetKind.Unlocks) return Reading.sample
+        val wake = java.time.LocalDate.now().atTime(7, 0).atZone(java.time.ZoneId.systemDefault())
+        val estimate = SleepEstimate(
+            wake.minusHours(7).minusMinutes(45).toInstant().toEpochMilli(),
+            wake.toInstant().toEpochMilli(),
+        )
+        return Reading(null, emptyList(), "Sample sleep estimate", sleep = estimate, isSleep = true)
+    }
+
+    private fun sleepControls() = with(ui) {
+        val schedule = SleepReadings.schedule(this@MainActivity)
+        val format = android.text.format.DateFormat.getTimeFormat(this@MainActivity)
+        fun timeRow(label: String, time: java.time.LocalTime, update: (java.time.LocalTime) -> SleepSchedule) {
+            val date = java.time.LocalDate.now().atTime(time).atZone(java.time.ZoneId.systemDefault()).toInstant()
+            body.place(actionRow(label, format.format(java.util.Date.from(date))) {
+                android.app.TimePickerDialog(this@MainActivity, { _, hour, minute ->
+                    SleepReadings.save(this@MainActivity, update(java.time.LocalTime.of(hour, minute)))
+                    sleepReading = SleepReadings.read(this@MainActivity)
+                    render(preserveScroll = true)
+                }, time.hour, time.minute, android.text.format.DateFormat.is24HourFormat(this@MainActivity)).show()
+            }, top = 8)
+        }
+        timeRow("Usual bedtime", schedule.bedtime) { schedule.copy(bedtime = it) }
+        timeRow("Usual wake time", schedule.wakeTime) { schedule.copy(wakeTime = it) }
+    }
+
+    private fun pin(kind: WidgetKind, design: Design, appearance: Appearance) {
         if (manager.isRequestPinAppWidgetSupported) {
             val extras = Bundle().apply {
+                val actual = if (kind == WidgetKind.Sleep) sleepReading else reading
+                val preview = if (actual.count == null && actual.sleep == null) sample(kind) else actual
                 putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
-                    previewWidget(this@MainActivity, design, if (reading.count == null) Reading.sample else reading,
-                        appearance, SizeF(60f, 60f)))
+                    previewWidget(this@MainActivity, design, preview, appearance, SizeF(60f, 60f)))
             }
-            val intent = Intent(this, UnlocksWidget::class.java).apply {
+            val intent = Intent(this, kind.provider).apply {
                 action = PIN_UNLOCKS_WIDGET
                 data = Uri.fromParts("widgets", UUID.randomUUID().toString(), null)
                 putExtra(EXTRA_DESIGN, design.id)
@@ -503,12 +578,12 @@ class MainActivity : Activity() {
             // The launcher fills in the new widget ID.
             val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             val callback = PendingIntent.getBroadcast(this, 0, intent, mutable or PendingIntent.FLAG_ONE_SHOT)
-            if (manager.requestPinAppWidget(UnlocksWidget.component(this), extras, callback)) return
+            if (manager.requestPinAppWidget(kind.component(this), extras, callback)) return
             callback.cancel()
         }
 
-        AlertDialog.Builder(this).setTitle("Add App Unlocks")
-            .setMessage("Touch and hold an empty spot on your home screen. Open the widget picker and find App Unlocks.")
+        AlertDialog.Builder(this).setTitle("Add ${kind.title}")
+            .setMessage("Touch and hold an empty spot on your home screen. Open the widget picker and find ${kind.title}.")
             .setPositiveButton("Got it", null).show()
     }
 }

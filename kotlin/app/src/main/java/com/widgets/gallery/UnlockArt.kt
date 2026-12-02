@@ -2,7 +2,6 @@ package com.widgets.gallery
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -26,6 +25,17 @@ internal object UnlockArt {
         return bitmap
     }
 
+    private data class Palette(val lightBackground: Int, val darkBackground: Int, val lightInk: Int)
+
+    private val palettes = mapOf(
+        "classic" to Palette(0xfffce5c4.toInt(), 0xff3b2415.toInt(), 0xff713b11.toInt()),
+        "signal" to Palette(0xffe8f2b9.toInt(), 0xff25340e.toInt(), 0xff3c510b.toInt()),
+        "orbit" to Palette(0xffdcecff.toInt(), 0xff142b50.toInt(), 0xff224f8f.toInt()),
+        "ticket" to Palette(0xffffdce7.toInt(), 0xff4a2032.toInt(), 0xff852947.toInt()),
+        "terminal" to Palette(0xffcef1e8.toInt(), 0xff0b302a.toInt(), 0xff14584a.toInt()),
+        "sleep" to Palette(0xffeee4ff.toInt(), 0xff2a204a.toInt(), 0xff553786.toInt()),
+    )
+
     private class Layout(
         private val canvas: Canvas,
         private val width: Float,
@@ -37,23 +47,25 @@ internal object UnlockArt {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val body = min(width, height)
         private val inset = (body * .13f).coerceIn(5f, 19f)
-        private val ink = if (appearance.light) 0xff171d19.toInt() else 0xfff5f6f2.toInt()
-        private val quiet = if (appearance.light) 0xff47504b.toInt() else 0xffbfc7c1.toInt()
-        private val accent = if (appearance.light) {
-            Color.rgb(Color.red(design.accent) / 3, Color.green(design.accent) / 3, Color.blue(design.accent) / 3)
-        } else design.accent
-        private val background = if (appearance.light) 0x00eef0ec else 0x00171918
+        private val light = appearance.light
+        private val palette = palettes.getValue(design.id)
+        private val ink = if (light) palette.lightInk else 0xfffaf7ff.toInt()
+        private val accent = if (light) palette.lightInk else design.accent
+        private val quiet = accent
+        private val background = if (light) palette.lightBackground else palette.darkBackground
         private val alpha = appearance.alpha
-        private val value = reading.count?.toString() ?: "—"
+        private val value = reading.value
         private val wide = width / height >= 1.45f
         private val tall = height / width >= 1.45f
 
         fun draw() {
             val radius = (body * .22f).coerceIn(7f, 24f)
-            round(0f, 0f, width, height, radius, background or (alpha shl 24))
+            round(0f, 0f, width, height, radius, tint(background, alpha))
             canvas.save()
             canvas.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, width, height), radius, radius, Path.Direction.CW) })
+            drawPattern()
             when {
+                design.id == "sleep" -> sleep()
                 body < 88f -> compact()
                 design.id == "orbit" -> orbit()
                 design.id == "signal" -> signal()
@@ -62,6 +74,65 @@ internal object UnlockArt {
                 else -> classic()
             }
             canvas.restore()
+        }
+
+        private fun drawPattern() {
+            val faint = tint(accent, alpha / 12)
+            when (design.id) {
+                "classic" -> circle(width * .92f, height * .09f, body * .39f, faint)
+                "signal" -> {
+                    for (index in 1..4) {
+                        val y = height * index / 5
+                        round(0f, y, width, y + .75f, 0f, faint)
+                    }
+                }
+                "orbit" -> {
+                    ring(width, 0f, body * .42f, faint)
+                    ring(width, 0f, body * .56f, faint)
+                }
+                "ticket" -> if (wide) {
+                    round(width * .68f, 0f, width, height, 0f, faint)
+                } else round(0f, height * .68f, width, height, 0f, faint)
+                "terminal" -> {
+                    var y = 3f
+                    while (y < height) {
+                        round(0f, y, width, y + .65f, 0f, faint)
+                        y += 4f
+                    }
+                }
+            }
+        }
+
+        private fun sleep() {
+            val labelSize = (body * .15f).coerceIn(6f, 13f)
+            val mark = body * if (wide) .51f else .22f
+            val x = if (wide) width - inset - mark else width - inset - mark * .8f
+            val y = if (wide) (height - mark) / 2f else inset
+            paint.color = accent
+            val moon = Path().apply {
+                moveTo(x + mark * .52f, y)
+                cubicTo(x - mark * .28f, y + mark * .25f, x - mark * .03f, y + mark * 1.25f,
+                    x + mark * .73f, y + mark * .92f)
+                cubicTo(x + mark * .90f, y + mark * .85f, x + mark, y + mark * .75f,
+                    x + mark, y + mark * .64f)
+                cubicTo(x + mark * .57f, y + mark * .80f, x + mark * .24f, y + mark * .34f,
+                    x + mark * .52f, y)
+                close()
+            }
+            canvas.drawPath(moon, paint)
+            val available = width - 2 * inset - if (wide) mark + inset else 0f
+            val center = if (wide) height * .48f else height * .53f
+            lineText(if (wide || body >= 88f) "Sleep estimate" else "Sleep", inset, height * .26f, labelSize,
+                if (wide) available else available - mark, accent)
+            number(inset, center, body * .29f, available)
+            val interval = reading.sleep?.interval
+            val label = when {
+                interval != null && (wide || body >= 88f) -> interval
+                interval != null -> "Estimated"
+                reading.label == "Enable Usage Access" -> "Set up"
+                else -> reading.label
+            }
+            lineText(label, inset, height * .84f, labelSize * .88f, available, quiet)
         }
 
         private fun compact() {

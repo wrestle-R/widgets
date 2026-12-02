@@ -2,6 +2,6 @@
     android:id="@+id/widget_art"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:scaleType="fitXY"
+    android:scaleType="fitCenter"
     android:importantForAccessibility="yes"
-    android:contentDescription="@string/unlocks_name" />
+    android:contentDescription="@string/app_name" />

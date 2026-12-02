@@ -23,14 +23,14 @@ internal object WidgetAppearance {
         )
     }
 
-    fun save(context: Context, id: Int, appearance: Appearance): Boolean {
+    fun save(context: Context, id: Int, appearance: Appearance, complete: () -> Unit = {}): Boolean {
         if (id !in UnlockRefresh.ids(context)) return false
         prefs(context).edit()
             .putInt(id.toString(), appearance.opacity)
             .putBoolean("light.$id", appearance.light)
             .putString("design.$id", appearance.design)
             .apply()
-        UnlockRefresh.enqueue(context, intArrayOf(id))
+        UnlockRefresh.enqueue(context, intArrayOf(id), complete = complete)
         return true
     }
 

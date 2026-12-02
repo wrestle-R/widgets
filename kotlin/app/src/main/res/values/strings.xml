@@ -2,4 +2,6 @@
     <string name="app_name">Widgets</string>
     <string name="unlocks_name">App Unlocks</string>
     <string name="widget_opacity_value">Background opacity   %1$d%%</string>
+    <string name="sleep_name">Sleep</string>
+    <string name="sleep_description">Estimated overnight sleep</string>
 </resources>
