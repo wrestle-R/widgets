@@ -50,8 +50,7 @@ class FeedCounter : AccessibilityService() {
     }
 
     private var source: FeedSource? = null
-    private var pageIndex: Int? = null
-    private var titleKey: Int? = null
+    private val videos = VideoVisits()
     private var day = LocalDate.now()
     private val seen = LinkedHashSet<Pair<FeedSource, Int>>()
 
@@ -74,8 +73,7 @@ class FeedCounter : AccessibilityService() {
         if (root.packageName != event.packageName) return
         val date = LocalDate.now()
         if (date != day || source != current) {
-            titleKey = null
-            pageIndex = null
+            videos.reset()
             if (date != day) seen.clear()
             day = date
             source = current
@@ -89,8 +87,7 @@ class FeedCounter : AccessibilityService() {
             }
             trimSeen()
             if (fresh > 0) FeedReadings.increment(this, FeedSource.InstagramPosts, fresh)
-            pageIndex = null
-            titleKey = null
+            videos.reset()
             return
         }
         if (current == FeedSource.X || current == FeedSource.Reddit) {
@@ -129,26 +126,17 @@ class FeedCounter : AccessibilityService() {
                 (if (reels) id.startsWith("clips_viewer") else id.startsWith("reel_watch"))
         }
         if (!onFeed) {
-            pageIndex = null
-            titleKey = null
+            videos.reset()
             return
         }
         val center = Rect().also(root::getBoundsInScreen).centerY()
         val title = nodes.filter { resource(it) in titleIds }.minByOrNull {
             kotlin.math.abs(Rect().also(it::getBoundsInScreen).centerY() - center)
         }?.let { it.text ?: it.contentDescription }?.toString()?.takeIf { it.isNotBlank() }
-        val key = (title ?: shortVideoCaption(nodes, reels))?.hashCode()
+        val caption = title ?: shortVideoCaption(nodes, reels)
         val index = event.fromIndex.takeIf { it >= 0 && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             event.source?.let(::resource) in pagerIds }
-        val fresh = when {
-            key != null && titleKey != null -> key != titleKey
-            index != null && pageIndex != null -> index != pageIndex
-            titleKey == null && pageIndex == null -> key != null || index != null
-            else -> false
-        }
-        if (index != null) pageIndex = index
-        if (key != null) titleKey = key else if (fresh) titleKey = null
-        if (fresh) FeedReadings.increment(this, current, 1)
+        if (videos.observe(index, caption)) FeedReadings.increment(this, current, 1)
     }
 
     private fun trimSeen() {
