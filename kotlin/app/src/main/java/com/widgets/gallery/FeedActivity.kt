@@ -117,9 +117,10 @@ class FeedCounter : AccessibilityService() {
             return
         }
         val center = Rect().also(root::getBoundsInScreen).centerY()
-        val key = nodes.filter { resource(it) in titleIds }.minByOrNull {
+        val title = nodes.filter { resource(it) in titleIds }.minByOrNull {
             kotlin.math.abs(Rect().also(it::getBoundsInScreen).centerY() - center)
-        }?.let { it.text ?: it.contentDescription }?.toString()?.takeIf { it.isNotBlank() }?.hashCode()
+        }?.let { it.text ?: it.contentDescription }?.toString()?.takeIf { it.isNotBlank() }
+        val key = (title ?: shortVideoCaption(nodes, reels))?.hashCode()
         val index = event.fromIndex.takeIf { it >= 0 && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             event.source?.let(::resource) in pagerIds }
         val fresh = when {
@@ -131,6 +132,18 @@ class FeedCounter : AccessibilityService() {
         if (index != null) pageIndex = index
         if (key != null) titleKey = key else if (fresh) titleKey = null
         if (fresh) FeedReadings.increment(this, current, 1)
+    }
+
+    private fun shortVideoCaption(nodes: List<AccessibilityNodeInfo>, reels: Boolean): String? {
+        val containerId = if (reels) "clips_caption_component" else "reel_player_footer_container"
+        val container = nodes.firstOrNull { resource(it) == containerId } ?: return null
+        return visibleNodes(container).firstNotNullOfOrNull { node ->
+            if (!reels && (node.className?.toString() != "android.view.View" || resource(node).isNotEmpty())) {
+                return@firstNotNullOfOrNull null
+            }
+            node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                ?: node.contentDescription?.toString()?.trim()?.takeIf(String::isNotEmpty)
+        }
     }
 
     private fun resource(node: AccessibilityNodeInfo) = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
