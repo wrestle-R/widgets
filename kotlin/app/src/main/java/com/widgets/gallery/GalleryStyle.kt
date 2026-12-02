@@ -19,14 +19,14 @@ import android.widget.TextView
 internal class GalleryStyle(private val activity: Activity) {
     val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
         Configuration.UI_MODE_NIGHT_YES
-    val background = if (dark) 0xff101214.toInt() else 0xfff5f6ef.toInt()
-    val textColor = if (dark) 0xfff4f5f4.toInt() else 0xff1c251f.toInt()
-    val muted = if (dark) 0xffafb7bc.toInt() else 0xff515e53.toInt()
-    val panel = if (dark) 0xff181d20.toInt() else 0xffecefe6.toInt()
-    val line = if (dark) 0xff363e43.toInt() else 0xffc6cec1.toInt()
-    val accent = if (dark) 0xffd6f6a2.toInt() else 0xff324f32.toInt()
-    private val onAccent = if (dark) 0xff192114.toInt() else 0xfff8fbee.toInt()
-    private val selectedFill = if (dark) 0xff27312a.toInt() else 0xffdbe7d4.toInt()
+    val background = if (dark) 0xff101214.toInt() else 0xfff5f5f7.toInt()
+    val textColor = if (dark) 0xfff4f5f4.toInt() else 0xff19191c.toInt()
+    val muted = if (dark) 0xffafb7bc.toInt() else 0xff53535a.toInt()
+    val panel = if (dark) 0xff181d20.toInt() else 0xffececef.toInt()
+    val line = if (dark) 0xff363e43.toInt() else 0xffcccdd2.toInt()
+    val accent = if (dark) 0xffe4e4eb.toInt() else 0xff303039.toInt()
+    private val onAccent = if (dark) 0xff19191f.toInt() else 0xfffafafa.toInt()
+    private val selectedFill = if (dark) 0xff2a2a31.toInt() else 0xffe1e1e7.toInt()
     private val displayTypeface by lazy {
         Typeface.Builder(activity.resources.assets, "fonts/space_grotesk.ttf")
             .setFontVariationSettings("'wght' 600").build()
@@ -70,7 +70,7 @@ internal class GalleryStyle(private val activity: Activity) {
             addState(intArrayOf(-android.R.attr.state_enabled), shape(panel, 13, line))
             addState(intArrayOf(), RippleDrawable(
                 ColorStateList.valueOf(if (primary == dark) 0x33000000 else 0x26ffffff),
-                shape(fill, 13, if (primary || quiet) null else if (selected) 0xff5b704d.toInt() else line),
+                shape(fill, 13, if (primary || quiet) null else if (selected) 0xff71717d.toInt() else line),
                 shape(Color.WHITE, 13)
             ))
         }

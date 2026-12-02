@@ -25,15 +25,11 @@ internal object UnlockArt {
         return bitmap
     }
 
-    private data class Palette(val lightBackground: Int, val darkBackground: Int, val lightInk: Int)
-
-    private val palettes = mapOf(
-        "classic" to Palette(0xfffce5c4.toInt(), 0xff3b2415.toInt(), 0xff713b11.toInt()),
-        "signal" to Palette(0xffe8f2b9.toInt(), 0xff25340e.toInt(), 0xff3c510b.toInt()),
-        "orbit" to Palette(0xffdcecff.toInt(), 0xff142b50.toInt(), 0xff224f8f.toInt()),
-        "ticket" to Palette(0xffffdce7.toInt(), 0xff4a2032.toInt(), 0xff852947.toInt()),
-        "terminal" to Palette(0xffcef1e8.toInt(), 0xff0b302a.toInt(), 0xff14584a.toInt()),
-        "sleep" to Palette(0xffeee4ff.toInt(), 0xff2a204a.toInt(), 0xff553786.toInt()),
+    private val lightAccents = mapOf(
+        "classic" to 0xff713b11.toInt(),
+        "orbit" to 0xff224f8f.toInt(),
+        "ticket" to 0xff852947.toInt(),
+        "sleep" to 0xff553786.toInt(),
     )
 
     private class Layout(
@@ -48,11 +44,10 @@ internal object UnlockArt {
         private val body = min(width, height)
         private val inset = (body * .13f).coerceIn(5f, 19f)
         private val light = appearance.light
-        private val palette = palettes[design.id] ?: Palette(0xffe1f1e9.toInt(), 0xff182e29.toInt(), 0xff234e40.toInt())
-        private val ink = if (light) palette.lightInk else 0xfffaf7ff.toInt()
-        private val accent = if (light) palette.lightInk else design.accent
+        private val ink = if (light) 0xff1b1b20.toInt() else 0xfff7f7fa.toInt()
+        private val accent = if (light) lightAccents[design.id] ?: 0xff494952.toInt() else design.accent
         private val quiet = accent
-        private val background = if (light) palette.lightBackground else palette.darkBackground
+        private val background = if (light) 0xfff4f4f6.toInt() else 0xff18181c.toInt()
         private val alpha = appearance.alpha
         private val value = if (reading.isFeed) reading.countFor(design)?.toString() ?: "—" else reading.value
         private val wide = width / height >= 1.45f

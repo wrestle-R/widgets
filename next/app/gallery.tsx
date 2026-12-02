@@ -64,7 +64,7 @@ export function Inspector() {
           </div>
           <div>
             <label htmlFor="opacity">Background opacity</label><output htmlFor="opacity">{opacity}%</output>
-            <input id="opacity" type="range" min={60} max={100} value={opacity}
+            <input id="opacity" type="range" min={0} max={100} value={opacity}
               onChange={event => setOpacity(Number(event.currentTarget.value))} />
           </div>
         </div>

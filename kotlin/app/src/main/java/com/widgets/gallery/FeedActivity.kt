@@ -18,7 +18,7 @@ internal enum class FeedSource(val app: String, val label: String, val ink: Int)
 }
 
 internal object FeedReadings {
-    val combined = Design("feeds", "All feeds", "Items seen today", 0xffb6e6d0.toInt())
+    val combined = Design("feeds", "All feeds", "Items seen today", 0xffdedee8.toInt())
     val designs = listOf(combined) + FeedSource.entries.map { it.design }
     private fun prefs(context: Context) = context.getSharedPreferences("feed_counts", Context.MODE_PRIVATE)
 
@@ -123,13 +123,13 @@ class FeedCounter : AccessibilityService() {
         val index = event.fromIndex.takeIf { it >= 0 && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             event.source?.let(::resource) in pagerIds }
         val fresh = when {
-            pageIndex == null && titleKey == null -> key != null || index != null
+            key != null && titleKey != null -> key != titleKey
             index != null && pageIndex != null -> index != pageIndex
-            pageIndex == null && key != null && titleKey != null -> key != titleKey
+            titleKey == null && pageIndex == null -> key != null || index != null
             else -> false
         }
         if (index != null) pageIndex = index
-        if (key != null) titleKey = key
+        if (key != null) titleKey = key else if (fresh) titleKey = null
         if (fresh) FeedReadings.increment(this, current, 1)
     }
 

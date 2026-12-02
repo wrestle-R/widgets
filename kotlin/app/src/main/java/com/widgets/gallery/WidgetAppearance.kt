@@ -8,7 +8,7 @@ internal data class Appearance(val opacity: Int = 100, val light: Boolean = fals
 }
 
 internal object WidgetAppearance {
-    const val MIN_OPACITY = 60
+    const val MIN_OPACITY = 0
     const val MAX_OPACITY = 100
 
     private fun prefs(context: Context) =

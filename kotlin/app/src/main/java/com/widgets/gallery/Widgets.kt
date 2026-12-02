@@ -79,13 +79,15 @@ internal object Readings {
         val zone = ZoneId.systemDefault()
         val midnight = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
         val now = System.currentTimeMillis()
-        val events = usageEvents(context, midnight, now, intArrayOf(UsageEvents.Event.KEYGUARD_HIDDEN))
+        val events = usageEvents(context, midnight, now, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
             ?: return Reading(null, emptyList(), "Unlock count unavailable")
 
         val buckets = IntArray(8)
         val event = UsageEvents.Event()
+        val keyguard = UnlockTransitions()
         while (events.getNextEvent(event)) {
-            if (event.eventType == UsageEvents.Event.KEYGUARD_HIDDEN) {
+            if (event.eventType == UsageEvents.Event.KEYGUARD_SHOWN) keyguard.locked()
+            if (event.eventType == UsageEvents.Event.KEYGUARD_HIDDEN && keyguard.unlocked()) {
                 val hour = Instant.ofEpochMilli(event.timeStamp).atZone(zone).hour
                 buckets[hour / 3]++
             }
@@ -110,6 +112,7 @@ internal fun usageEvents(context: Context, start: Long, end: Long, types: IntArr
 }
 
 internal const val PIN_UNLOCKS_WIDGET = "com.widgets.gallery.PIN_UNLOCKS_WIDGET"
+internal const val EDIT_WIDGET = "com.widgets.gallery.EDIT_WIDGET"
 internal const val EXTRA_DESIGN = "design"
 internal const val EXTRA_LIGHT = "light"
 
@@ -226,9 +229,11 @@ internal object UnlockRefresh {
             val updates = if (targets == null) ids.asList() else ids.filter(targets::contains)
             if (updates.isEmpty()) continue
             val reading = kind.read(context)
-            val click = PendingIntent.getActivity(context, kind.ordinal,
-                Intent(context, MainActivity::class.java).setAction(kind.name), PendingIntent.FLAG_IMMUTABLE)
             for (id in updates) {
+                val click = PendingIntent.getActivity(context, id,
+                    Intent(context, MainActivity::class.java).setAction(EDIT_WIDGET)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val appearance = WidgetAppearance.read(context, id)
                 val options = manager.getAppWidgetOptions(id)
                 @Suppress("DEPRECATION")
@@ -315,7 +320,13 @@ class WidgetsApp : Application() {
                 val pending = goAsync()
                 UnlockRefresh.enqueue(context)
                 // Some devices publish KEYGUARD_HIDDEN after USER_PRESENT.
-                UnlockRefresh.enqueue(context, WidgetKind.Unlocks.ids(context), delayMillis = 1500) { pending.finish() }
+                val unlocks = WidgetKind.Unlocks.ids(context)
+                if (unlocks.isEmpty()) {
+                    pending.finish()
+                } else {
+                    UnlockRefresh.enqueue(context, unlocks, delayMillis = 1500)
+                    UnlockRefresh.enqueue(context, unlocks, delayMillis = 4000) { pending.finish() }
+                }
             }
         }
         val filter = IntentFilter(Intent.ACTION_USER_PRESENT)

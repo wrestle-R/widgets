@@ -75,11 +75,12 @@ class MainActivity : Activity() {
         designId = savedInstanceState?.getString("designId") ?: "classic"
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
-        onHome = savedInstanceState?.getBoolean("onHome") ?: false
+        onHome = savedInstanceState?.getBoolean("onHome") ?: (intent.action == EDIT_WIDGET)
         kind = WidgetKind.entries.firstOrNull { it.name == (savedInstanceState?.getString("kind") ?: intent.action) }
             ?: WidgetKind.Unlocks
         expanded = savedInstanceState?.getBoolean("expanded") ?: WidgetKind.entries.any { it.name == intent.action }
-        selectedId = savedInstanceState?.getInt("selectedId") ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        selectedId = savedInstanceState?.getInt("selectedId")
+            ?: intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (savedInstanceState?.containsKey("opacity") == true) {
             draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
                 savedInstanceState.getString("draftDesign") ?: "classic")
@@ -305,7 +306,7 @@ class MainActivity : Activity() {
 
     private fun renderHome() = with(ui) {
         val placed = UnlockRefresh.ids(this@MainActivity).sorted()
-        body.place(text("On your home screen", 32, heading = true))
+        body.place(text("Widget settings", 32, heading = true))
         if (placed.isEmpty()) {
             body.place(text("Add a widget to customize it here.", 15, muted), top = 10)
             body.place(button("Browse designs", primary = true) { showGallery() }, top = 16)
@@ -315,18 +316,6 @@ class MainActivity : Activity() {
         val id = placed.firstOrNull { it == selectedId } ?: placed.first().also {
             selectedId = it
             draft = null
-        }
-        if (WidgetKind.Unlocks.ids(this@MainActivity).isNotEmpty()) {
-            body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
-            body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
-                if (LiveUnlockService.running) {
-                    LiveUnlockService.setEnabled(this@MainActivity, false)
-                    LiveUnlockService.stop(this@MainActivity)
-                    render(preserveScroll = true)
-                } else {
-                    enableLiveUnlocks()
-                }
-            }, top = 8)
         }
         if (placed.size > 1) {
             placed.chunked(2).forEach { row ->
@@ -391,6 +380,18 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
         }, top = 2)
+        if (kind == WidgetKind.Unlocks) {
+            body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
+            body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
+                if (LiveUnlockService.running) {
+                    LiveUnlockService.setEnabled(this@MainActivity, false)
+                    LiveUnlockService.stop(this@MainActivity)
+                    render(preserveScroll = true)
+                } else {
+                    enableLiveUnlocks()
+                }
+            }, top = 8)
+        }
         footer.place(save)
     }
 
