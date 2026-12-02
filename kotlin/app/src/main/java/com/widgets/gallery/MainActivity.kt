@@ -121,6 +121,7 @@ class MainActivity : Activity() {
         reading = Readings.read(this)
         sleepReading = SleepReadings.read(this)
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
+        LiveUnlockService.ensureStarted(this)
         UnlockRefresh.schedule(this)
         UnlockRefresh.enqueue(this)
         render(preserveScroll = true)
@@ -144,6 +145,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), liveUnlockPermission)
             return
         }
+        LiveUnlockService.setEnabled(this, true)
         if (!LiveUnlockService.start(this)) {
             Toast.makeText(this, "Could not start live unlock updates", Toast.LENGTH_SHORT).show()
         }
@@ -311,6 +313,7 @@ class MainActivity : Activity() {
             body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
             body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
                 if (LiveUnlockService.running) {
+                    LiveUnlockService.setEnabled(this@MainActivity, false)
                     LiveUnlockService.stop(this@MainActivity)
                     render(preserveScroll = true)
                 } else {

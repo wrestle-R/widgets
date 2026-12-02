@@ -15,6 +15,7 @@ class LiveUnlockService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
+            setEnabled(this, false)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -54,6 +55,17 @@ class LiveUnlockService : Service() {
 
         @Volatile var running = false
             private set
+
+        fun setEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences("unlock_updates", MODE_PRIVATE).edit()
+                .putBoolean("enabled", enabled).apply()
+        }
+
+        fun ensureStarted(context: Context) {
+            if (!running && context.getSharedPreferences("unlock_updates", MODE_PRIVATE)
+                    .getBoolean("enabled", true) && Readings.hasUsageAccess(context)
+                && WidgetKind.Unlocks.ids(context).isNotEmpty()) start(context)
+        }
 
         fun start(context: Context): Boolean = try {
             context.startForegroundService(Intent(context, LiveUnlockService::class.java))

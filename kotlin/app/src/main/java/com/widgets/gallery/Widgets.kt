@@ -133,6 +133,7 @@ abstract class GalleryWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         UnlockRefresh.schedule(context)
+        if (kind == WidgetKind.Unlocks) LiveUnlockService.ensureStarted(context)
         refresh(context, ids)
     }
 
@@ -287,6 +288,7 @@ class UnlockDateReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED -> Unit
             else -> return
         }
+        LiveUnlockService.ensureStarted(context)
         val pending = goAsync()
         UnlockRefresh.schedule(context)
         UnlockRefresh.enqueue(context) { pending.finish() }
@@ -301,7 +303,9 @@ class WidgetsApp : Application() {
                 if (intent.action != Intent.ACTION_USER_PRESENT) return
                 if (LiveUnlockService.running && !Readings.hasUsageAccess(context)) LiveUnlockService.stop(context)
                 val pending = goAsync()
-                UnlockRefresh.enqueue(context, delayMillis = 500) { pending.finish() }
+                UnlockRefresh.enqueue(context)
+                // Some devices publish KEYGUARD_HIDDEN after USER_PRESENT.
+                UnlockRefresh.enqueue(context, WidgetKind.Unlocks.ids(context), delayMillis = 1500) { pending.finish() }
             }
         }
         val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
