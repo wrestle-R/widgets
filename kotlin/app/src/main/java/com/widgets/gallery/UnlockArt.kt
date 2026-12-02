@@ -125,7 +125,7 @@ internal object UnlockArt {
 
         private fun sleep() {
             val labelSize = (body * .15f).coerceIn(6f, 13f)
-            val mark = body * if (wide) .51f else .22f
+            val mark = if (minimal) 0f else body * if (wide) .51f else .22f
             val x = if (wide) width - inset - mark else width - inset - mark * .8f
             val y = if (wide) (height - mark) / 2f else inset
             paint.color = accent
@@ -139,8 +139,8 @@ internal object UnlockArt {
                     x + mark * .52f, y)
                 close()
             }
-            canvas.drawPath(moon, paint)
-            val available = width - 2 * inset - if (wide) mark + inset else 0f
+            if (!minimal) canvas.drawPath(moon, paint)
+            val available = width - 2 * inset - if (wide && !minimal) mark + inset else 0f
             val center = if (wide) height * .48f else height * .53f
             lineText(if (wide || body >= 88f) "Sleep estimate" else "Sleep", inset, height * .26f, labelSize,
                 if (wide) available else available - mark, accent)
