@@ -219,5 +219,6 @@ nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
 @media(max-width:360px) {
   .nav { gap:8px; }
   nav { gap:10px; }
-  .nav .icon-link { width:32px; height:32px; }
+  .nav .icon-link { width:34px; height:38px; }
+  .nav .icon-link:not(.site-theme-toggle) { display:none; }
 }

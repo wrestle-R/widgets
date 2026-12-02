@@ -15,5 +15,12 @@ android {
         versionCode = 6
         versionName = "0.0.6"
     }
+    buildTypes {
+        debug {
+            if (providers.gradleProperty("widgetsEmulatorQa").orNull == "true") {
+                applicationIdSuffix = ".qa"
+            }
+        }
+    }
     sourceSets["main"].assets.directories.add("../../shared")
 }
