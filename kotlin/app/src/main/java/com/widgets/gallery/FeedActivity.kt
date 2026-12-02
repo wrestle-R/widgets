@@ -83,19 +83,23 @@ class FeedCounter : AccessibilityService() {
         if (current == FeedSource.X || current == FeedSource.Reddit) {
             val timeline = nodes.firstOrNull {
                 val id = resource(it)
-                if (current == FeedSource.X) id == "timeline" || id.startsWith("home_timeline") || id.startsWith("timeline_recycler")
+                if (current == FeedSource.X) id == "timeline" || id.startsWith("home_timeline") || id.startsWith("timeline_recycler") || id == "scaffold_home_tabbed"
                 else id == "feed_lazy_column" || id == "feed_recycler_view"
             } ?: return
             val viewport = Rect().also(timeline::getBoundsInScreen)
-            val fresh = visibleNodes(timeline).count { node ->
+            val feedNodes = visibleNodes(timeline)
+            val useCards = feedNodes.any { resource(it) == if (current == FeedSource.X) "timeline_post" else "post_unit" }
+            val fresh = feedNodes.count { node ->
                 val id = resource(node)
-                val candidate = if (current == FeedSource.X) id == "tweet_text"
-                    else id == "post_title" || id == "post_title_text"
-                if (!candidate) return@count false
+                val text = when {
+                    current == FeedSource.X && !useCards && id == "tweet_text" -> label(node)
+                    current == FeedSource.X && id == "timeline_post" -> xPostKey(node)
+                    current == FeedSource.Reddit && !useCards && id in setOf("post_title", "post_title_text") -> label(node)
+                    current == FeedSource.Reddit && id == "post_unit" -> redditPostKey(node)
+                    else -> null
+                } ?: return@count false
                 val bounds = Rect().also(node::getBoundsInScreen)
-                val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
-                text.isNotEmpty() && viewport.contains(bounds.centerX(), bounds.centerY()) &&
-                    seen.add(current to text.hashCode())
+                viewport.contains(bounds.centerX(), bounds.centerY()) && seen.add(current to text.hashCode())
             }
             while (seen.size > 2048) seen.remove(seen.first())
             if (fresh > 0) FeedReadings.increment(this, current, fresh)
@@ -132,6 +136,30 @@ class FeedCounter : AccessibilityService() {
         if (index != null) pageIndex = index
         if (key != null) titleKey = key else if (fresh) titleKey = null
         if (fresh) FeedReadings.increment(this, current, 1)
+    }
+
+    private fun label(node: AccessibilityNodeInfo): String? =
+        node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
+            ?: node.contentDescription?.toString()?.trim()?.takeIf(String::isNotEmpty)
+
+    private fun xPostKey(header: AccessibilityNodeInfo): String? {
+        val author = visibleNodes(header).firstNotNullOfOrNull { label(it)?.takeIf { name -> name.startsWith('@') } }
+            ?: return null
+        val card = header.parent ?: return null
+        val text = (0 until card.childCount).asSequence().mapNotNull(card::getChild)
+            .firstNotNullOfOrNull { child ->
+                if (child.className?.toString() == "android.widget.TextView") label(child) else null
+            } ?: return null
+        return "$author/$text"
+    }
+
+    private fun redditPostKey(card: AccessibilityNodeInfo): String? {
+        val summary = (0 until card.childCount).asSequence().mapNotNull(card::getChild)
+            .firstNotNullOfOrNull { label(it)?.takeIf { text -> text.startsWith("From ") } }
+            ?: return null
+        val content = summary.substringAfter(", Posted ", "").substringAfter(", ", "")
+            .substringBeforeLast(Regex(", [0-9,]+ upvotes").find(summary)?.value.orEmpty())
+        return content.takeIf(String::isNotBlank)?.let { "${summary.substringBefore(", Posted ")}/$it" }
     }
 
     private fun shortVideoCaption(nodes: List<AccessibilityNodeInfo>, reels: Boolean): String? {
