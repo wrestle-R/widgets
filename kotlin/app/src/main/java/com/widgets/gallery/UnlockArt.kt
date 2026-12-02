@@ -48,13 +48,13 @@ internal object UnlockArt {
         private val body = min(width, height)
         private val inset = (body * .13f).coerceIn(5f, 19f)
         private val light = appearance.light
-        private val palette = palettes.getValue(design.id)
+        private val palette = palettes[design.id] ?: Palette(0xffe1f1e9.toInt(), 0xff182e29.toInt(), 0xff234e40.toInt())
         private val ink = if (light) palette.lightInk else 0xfffaf7ff.toInt()
         private val accent = if (light) palette.lightInk else design.accent
         private val quiet = accent
         private val background = if (light) palette.lightBackground else palette.darkBackground
         private val alpha = appearance.alpha
-        private val value = reading.value
+        private val value = if (reading.isFeed) reading.countFor(design)?.toString() ?: "—" else reading.value
         private val wide = width / height >= 1.45f
         private val tall = height / width >= 1.45f
 
@@ -65,6 +65,7 @@ internal object UnlockArt {
             canvas.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, width, height), radius, radius, Path.Direction.CW) })
             drawPattern()
             when {
+                reading.isFeed -> feed()
                 design.id == "sleep" -> sleep()
                 body < 88f -> compact()
                 design.id == "orbit" -> orbit()
@@ -100,6 +101,28 @@ internal object UnlockArt {
                         y += 4f
                     }
                 }
+            }
+        }
+
+        private fun feed() {
+            val space = width - 2 * inset
+            val labelSize = (body * .14f).coerceIn(6f, 14f)
+            lineText(design.title, inset, height * .25f, labelSize, space, accent)
+            number(inset, height * .51f, body * .43f, space)
+            val source = FeedSource.entries.firstOrNull { it.name == design.id }
+            val label = if (reading.label == "Tracking off") reading.label else "Seen today"
+            lineText(label, inset, height * .77f, labelSize, space, ink)
+            val totals = reading.buckets
+            val sum = totals.sum()
+            var left = inset
+            FeedSource.entries.forEach { feed ->
+                val fraction = if (sum == 0) .25f else totals.getOrElse(feed.ordinal) { 0 }.toFloat() / sum
+                val end = left + fraction * space
+                if (end - left > 1) {
+                    val color = if (source == null || source == feed) feed.ink else tint(accent, 55)
+                    round(left, height * .86f, end - 1f, height * .90f, 1f, if (sum == 0) tint(quiet, 50) else color)
+                }
+                left = end
             }
         }
 

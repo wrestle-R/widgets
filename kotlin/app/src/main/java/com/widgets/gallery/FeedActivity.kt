@@ -1,0 +1,153 @@
+package com.widgets.gallery
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import java.time.LocalDate
+
+internal enum class FeedSource(val app: String, val label: String, val ink: Int) {
+    Reels("com.instagram.android", "Reels", 0xffffabd0.toInt()),
+    Shorts("com.google.android.youtube", "Shorts", 0xffffb59d.toInt()),
+    X("com.twitter.android", "X posts", 0xffb2d6ff.toInt()),
+    Reddit("com.reddit.frontpage", "Reddit posts", 0xffffc191.toInt());
+
+    val design get() = Design(name, label, "Today's $label", ink)
+}
+
+internal object FeedReadings {
+    val combined = Design("feeds", "All feeds", "Items seen today", 0xffb6e6d0.toInt())
+    val designs = listOf(combined) + FeedSource.entries.map { it.design }
+    private fun prefs(context: Context) = context.getSharedPreferences("feed_counts", Context.MODE_PRIVATE)
+
+    fun increment(context: Context, source: FeedSource, amount: Int) {
+        val prefs = prefs(context)
+        val day = LocalDate.now().toString()
+        val edit = prefs.edit()
+        val current = if (prefs.getString("day", null) == day) prefs.getInt(source.name, 0)
+            else { edit.clear(); 0 }
+        edit.putString("day", day).putInt(source.name, current + amount).apply()
+        val ids = WidgetKind.Feed.ids(context)
+        if (ids.isNotEmpty()) UnlockRefresh.enqueue(context, ids)
+    }
+
+    fun read(context: Context): Reading {
+        val prefs = prefs(context)
+        val today = LocalDate.now().toString() == prefs.getString("day", null)
+        val counts = FeedSource.entries.map { if (today) prefs.getInt(it.name, 0) else 0 }
+        return Reading(if (today || FeedCounter.connected) counts.sum() else null, counts,
+            if (FeedCounter.connected) "Today" else "Tracking off", isFeed = true)
+    }
+}
+
+class FeedCounter : AccessibilityService() {
+    companion object {
+        @Volatile internal var connected = false
+            private set
+    }
+
+    private var source: FeedSource? = null
+    private var pageIndex: Int? = null
+    private var titleKey: Int? = null
+    private var day = LocalDate.now()
+    private val seen = LinkedHashSet<Pair<FeedSource, Int>>()
+
+    override fun onServiceConnected() {
+        connected = true
+        UnlockRefresh.enqueue(this, WidgetKind.Feed.ids(this))
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        connected = false
+        UnlockRefresh.enqueue(this, WidgetKind.Feed.ids(this))
+        return super.onUnbind(intent)
+    }
+
+    override fun onInterrupt() = Unit
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val current = FeedSource.entries.firstOrNull { it.app == event.packageName?.toString() } ?: return
+        val root = rootInActiveWindow ?: return
+        if (root.packageName != event.packageName) return
+        val date = LocalDate.now()
+        if (date != day || source != current) {
+            titleKey = null
+            pageIndex = null
+            if (date != day) seen.clear()
+            day = date
+            source = current
+        }
+        val nodes = visibleNodes(root)
+        if (current == FeedSource.X || current == FeedSource.Reddit) {
+            val timeline = nodes.firstOrNull {
+                val id = resource(it)
+                if (current == FeedSource.X) id == "timeline" || id.startsWith("home_timeline") || id.startsWith("timeline_recycler")
+                else id == "feed_lazy_column" || id == "feed_recycler_view"
+            } ?: return
+            val viewport = Rect().also(timeline::getBoundsInScreen)
+            val fresh = visibleNodes(timeline).count { node ->
+                val id = resource(node)
+                val candidate = if (current == FeedSource.X) id == "tweet_text"
+                    else id == "post_title" || id == "post_title_text"
+                if (!candidate) return@count false
+                val bounds = Rect().also(node::getBoundsInScreen)
+                val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
+                text.isNotEmpty() && viewport.contains(bounds.centerX(), bounds.centerY()) &&
+                    seen.add(current to text.hashCode())
+            }
+            while (seen.size > 2048) seen.remove(seen.first())
+            if (fresh > 0) FeedReadings.increment(this, current, fresh)
+            return
+        }
+
+        val reels = current == FeedSource.Reels
+        val pagerIds = if (reels) setOf("clips_viewer_view_pager") else setOf("reel_recycler", "shorts_recycler")
+        val titleIds = if (reels) setOf("clips_video_description")
+            else setOf("shorts_video_title", "reel_video_title", "shorts_title", "reel_title", "shorts_video_description")
+        val onFeed = nodes.any {
+            val id = resource(it)
+            id in pagerIds || id in titleIds ||
+                (if (reels) id.startsWith("clips_viewer") else id.startsWith("reel_watch"))
+        }
+        if (!onFeed) {
+            pageIndex = null
+            titleKey = null
+            return
+        }
+        val center = Rect().also(root::getBoundsInScreen).centerY()
+        val key = nodes.filter { resource(it) in titleIds }.minByOrNull {
+            kotlin.math.abs(Rect().also(it::getBoundsInScreen).centerY() - center)
+        }?.let { it.text ?: it.contentDescription }?.toString()?.takeIf { it.isNotBlank() }?.hashCode()
+        val index = event.fromIndex.takeIf { it >= 0 && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            event.source?.let(::resource) in pagerIds }
+        val fresh = when {
+            pageIndex == null && titleKey == null -> key != null || index != null
+            index != null && pageIndex != null -> index != pageIndex
+            pageIndex == null && key != null && titleKey != null -> key != titleKey
+            else -> false
+        }
+        if (index != null) pageIndex = index
+        if (key != null) titleKey = key
+        if (fresh) FeedReadings.increment(this, current, 1)
+    }
+
+    private fun resource(node: AccessibilityNodeInfo) = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+
+    private fun visibleNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val result = ArrayList<AccessibilityNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visits = 0
+        while (queue.isNotEmpty() && visits++ < 500) {
+            val node = queue.removeFirst()
+            if (node.isVisibleToUser) result.add(node)
+            for (i in 0 until node.childCount) {
+                if (queue.size + visits >= 500) break
+                node.getChild(i)?.let(queue::addLast)
+            }
+        }
+        return result
+    }
+}

@@ -76,9 +76,9 @@ class MainActivity : Activity() {
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
         onHome = savedInstanceState?.getBoolean("onHome") ?: false
-        expanded = savedInstanceState?.getBoolean("expanded") ?: (intent.action == WidgetKind.Sleep.name)
-        kind = if ((savedInstanceState?.getString("kind") ?: intent.action) == WidgetKind.Sleep.name)
-            WidgetKind.Sleep else WidgetKind.Unlocks
+        kind = WidgetKind.entries.firstOrNull { it.name == (savedInstanceState?.getString("kind") ?: intent.action) }
+            ?: WidgetKind.Unlocks
+        expanded = savedInstanceState?.getBoolean("expanded") ?: WidgetKind.entries.any { it.name == intent.action }
         selectedId = savedInstanceState?.getInt("selectedId") ?: AppWidgetManager.INVALID_APPWIDGET_ID
         if (savedInstanceState?.containsKey("opacity") == true) {
             draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
@@ -257,6 +257,12 @@ class MainActivity : Activity() {
             expanded = true
             render()
         }, top = 8)
+        body.place(actionRow("Feed Activity", "Reels, Shorts, X and Reddit") {
+            kind = WidgetKind.Feed
+            designId = FeedReadings.combined.id
+            expanded = true
+            render()
+        }, top = 8)
         body.place(actionRow("Check for updates", "Widgets ${updates.version}") {
             updates.check()
         }, top = 20)
@@ -276,21 +282,22 @@ class MainActivity : Activity() {
     private fun renderDetails() = with(ui) {
         val design = kind.design(this@MainActivity, designId)
         val appearance = Appearance(light = !dark, design = design.id)
-        val actual = if (kind == WidgetKind.Sleep) sleepReading else reading
+        val actual = currentReading(kind)
         val useSample = actual.count == null && actual.sleep == null
         val preview = ImageView(this@MainActivity)
         val size = previewSize
         updatePreview(preview, appearance, size, if (useSample) sample(kind) else actual)
         body.place(text(kind.title, 34, heading = true))
         body.place(text(if (kind == WidgetKind.Sleep) "Estimated from overnight phone activity"
-            else "Daily phone unlocks", 15, muted), top = 4)
+            else if (kind == WidgetKind.Feed) "Items seen today, across all feeds or one feed" else "Daily phone unlocks", 15, muted), top = 4)
         body.place(previewStage(preview, appearance, size, useSample), top = 16, height = stageHeight())
         showPreviewControls(kind, design.id) {
             designId = it
             render(preserveScroll = true)
         }
         if (kind == WidgetKind.Sleep) sleepControls()
-        if (!Readings.hasUsageAccess(this@MainActivity)) {
+        if (kind == WidgetKind.Feed) feedControls()
+        if (kind != WidgetKind.Feed && !Readings.hasUsageAccess(this@MainActivity)) {
             body.place(button("Enable Usage Access", quiet = true) { askForUsageAccess() }, top = 8)
         }
         footer.place(button("Add to home", primary = true) { pin(kind, design, appearance) })
@@ -338,7 +345,7 @@ class MainActivity : Activity() {
         }
 
         val kind = placedKind(id)
-        val reading = if (kind == WidgetKind.Sleep) sleepReading else reading
+        val reading = currentReading(kind)
         val saved = WidgetAppearance.read(this@MainActivity, id).let {
             it.copy(design = kind.design(this@MainActivity, it.design).id)
         }
@@ -392,10 +399,10 @@ class MainActivity : Activity() {
             body.place(actionRow("Preview size", "$columns × $rows") { chooseSize() }, top = 12)
             return@with
         }
-        val choices = Catalog.designs(this@MainActivity)
-        val currentDesign = Catalog.design(this@MainActivity, current)
+        val choices = if (kind == WidgetKind.Feed) FeedReadings.designs else Catalog.designs(this@MainActivity)
+        val currentDesign = kind.design(this@MainActivity, current)
         body.place(equalRow(listOf(
-            actionRow("Design", currentDesign.title) {
+            actionRow(if (kind == WidgetKind.Feed) "Feed" else "Design", currentDesign.title) {
                 showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Design")
                     .setSingleChoiceItems(choices.map { it.title }.toTypedArray(), choices.indexOf(currentDesign)) { dialog, index ->
                         dialog.dismiss()
@@ -459,9 +466,9 @@ class MainActivity : Activity() {
     }
 
     private fun updatePreview(view: ImageView, appearance: Appearance, size: SizeF, reading: Reading) {
-        val design = (if (reading.isSleep) WidgetKind.Sleep else WidgetKind.Unlocks).design(this, appearance.design)
+        val design = (if (reading.isFeed) WidgetKind.Feed else if (reading.isSleep) WidgetKind.Sleep else WidgetKind.Unlocks).design(this, appearance.design)
         view.setImageBitmap(UnlockArt.bitmap(size, design, reading, appearance))
-        view.contentDescription = reading.accessibilityLabel
+        view.contentDescription = reading.descriptionFor(design)
     }
 
     private fun stageHeight(): Int {
@@ -535,9 +542,23 @@ class MainActivity : Activity() {
     }
 
     private fun placedKind(id: Int) =
-        if (id in WidgetKind.Sleep.ids(this)) WidgetKind.Sleep else WidgetKind.Unlocks
+        WidgetKind.entries.firstOrNull { id in it.ids(this) } ?: WidgetKind.Unlocks
+
+    private fun currentReading(kind: WidgetKind) = when (kind) {
+        WidgetKind.Unlocks -> reading
+        WidgetKind.Sleep -> sleepReading
+        WidgetKind.Feed -> FeedReadings.read(this)
+    }
+
+    private fun feedControls() = with(ui) {
+        body.place(text("Feed Activity reads visible items in these four apps. Only daily counts are saved on this phone.", 14, muted), top = 12)
+        body.place(button(if (FeedCounter.connected) "Manage feed tracking" else "Enable feed tracking", quiet = true) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }, top = 8)
+    }
 
     private fun sample(kind: WidgetKind): Reading {
+        if (kind == WidgetKind.Feed) return Reading(36, listOf(14, 9, 8, 5), "Today", isFeed = true)
         if (kind == WidgetKind.Unlocks) return Reading.sample
         val wake = java.time.LocalDate.now().atTime(7, 0).atZone(java.time.ZoneId.systemDefault())
         val estimate = SleepEstimate(
@@ -567,7 +588,7 @@ class MainActivity : Activity() {
     private fun pin(kind: WidgetKind, design: Design, appearance: Appearance) {
         if (manager.isRequestPinAppWidgetSupported) {
             val extras = Bundle().apply {
-                val actual = if (kind == WidgetKind.Sleep) sleepReading else reading
+                val actual = currentReading(kind)
                 val preview = if (actual.count == null && actual.sleep == null) sample(kind) else actual
                 putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
                     previewWidget(this@MainActivity, design, preview, appearance, SizeF(60f, 60f)))

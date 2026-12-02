@@ -55,11 +55,11 @@ internal object Catalog {
 
 internal data class Reading(
     val count: Int?, val buckets: List<Int>, val label: String,
-    val sleep: SleepEstimate? = null, val isSleep: Boolean = false,
+    val sleep: SleepEstimate? = null, val isSleep: Boolean = false, val isFeed: Boolean = false,
 ) {
     val value: String get() = sleep?.duration ?: count?.toString() ?: "—"
     val accessibilityLabel: String
-        get() = if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
+        get() = if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
             ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today"
 
     companion object {
@@ -115,9 +115,10 @@ internal const val EXTRA_LIGHT = "light"
 
 class UnlocksWidget : GalleryWidget()
 class SleepWidget : GalleryWidget()
+class FeedWidget : GalleryWidget()
 
 abstract class GalleryWidget : AppWidgetProvider() {
-    private val kind get() = if (this is SleepWidget) WidgetKind.Sleep else WidgetKind.Unlocks
+    private val kind get() = WidgetKind.entries.first { it.provider == javaClass }
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == PIN_UNLOCKS_WIDGET) {
             val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -160,15 +161,24 @@ abstract class GalleryWidget : AppWidgetProvider() {
 
 internal enum class WidgetKind(val title: String, val provider: Class<out GalleryWidget>) {
     Unlocks("App Unlocks", UnlocksWidget::class.java),
-    Sleep("Sleep", SleepWidget::class.java);
+    Sleep("Sleep", SleepWidget::class.java),
+    Feed("Feed Activity", FeedWidget::class.java);
 
     fun component(context: Context) = ComponentName(context, provider)
     fun ids(context: Context): IntArray = AppWidgetManager.getInstance(context).getAppWidgetIds(component(context))
     fun design(context: Context, id: String): Design =
-        if (this == Sleep) sleepDesign else Catalog.design(context, id)
+        when (this) {
+            Sleep -> sleepDesign
+            Feed -> FeedReadings.designs.firstOrNull { it.id == id } ?: FeedReadings.combined
+            Unlocks -> Catalog.design(context, id)
+        }
 
     fun read(context: Context): Reading =
-        if (this == Sleep) SleepReadings.read(context) else Readings.read(context)
+        when (this) {
+            Sleep -> SleepReadings.read(context)
+            Feed -> FeedReadings.read(context)
+            Unlocks -> Readings.read(context)
+        }
 
     companion object {
         private val sleepDesign = Design("sleep", "Sleep", "Estimated overnight sleep", 0xffd9c6ff.toInt())
@@ -322,5 +332,14 @@ internal fun previewWidget(
     size: SizeF = SizeF(100f, 100f),
 ): RemoteViews = RemoteViews(context.packageName, R.layout.widget).apply {
     setImageViewBitmap(R.id.widget_art, UnlockArt.bitmap(size, design, reading, appearance))
-    setContentDescription(R.id.widget_art, reading.accessibilityLabel)
+    setContentDescription(R.id.widget_art, reading.descriptionFor(design))
 }
+
+
+internal fun Reading.countFor(design: Design): Int? {
+    val source = FeedSource.entries.firstOrNull { it.name == design.id }
+    return if (isFeed && count != null && source != null) buckets.getOrNull(source.ordinal) else count
+}
+
+internal fun Reading.descriptionFor(design: Design): String =
+    if (isFeed) "${design.title}, ${countFor(design) ?: "—"}. $label" else accessibilityLabel
