@@ -8,17 +8,25 @@ import android.view.View
 
 internal class HistoryChart(
     context: Context,
-    private val values: List<Int?>,
-    private val selected: Int,
     private val ink: Int,
     private val muted: Int,
     private val selection: Int,
-    private val chooseDay: (Int) -> Unit,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val peak = (values.filterNotNull().maxOrNull() ?: 0).coerceAtLeast(1)
+    private var values = emptyList<Int?>()
+    private var selected = 0
+    private var peak = 1
+    var onDaySelected: ((Int) -> Unit)? = null
+
+    fun show(values: List<Int?>, selected: Int) {
+        this.values = values
+        this.selected = selected
+        peak = (values.filterNotNull().maxOrNull() ?: 0).coerceAtLeast(1)
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
+        if (values.isEmpty()) return
         val slot = width.toFloat() / values.size
         val bar = minOf(slot * .72f, 22 * resources.displayMetrics.density)
         val floor = height * .94f
@@ -40,7 +48,9 @@ internal class HistoryChart(
         MotionEvent.ACTION_DOWN -> true
         MotionEvent.ACTION_UP -> {
             performClick()
-            chooseDay((event.x / width * values.size).toInt().coerceIn(values.indices))
+            if (width > 0 && values.isNotEmpty()) {
+                onDaySelected?.invoke((event.x / width * values.size).toInt().coerceIn(values.indices))
+            }
             true
         }
         else -> super.onTouchEvent(event)

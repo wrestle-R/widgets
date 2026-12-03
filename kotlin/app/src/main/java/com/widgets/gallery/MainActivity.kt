@@ -52,14 +52,16 @@ class MainActivity : Activity() {
     private var reading = Reading.sample
     private val previewSize: SizeF
         get() = SizeF(columns * 62f, rows * 62f)
-    private var onHome = false
-    private var onDashboard = false
+    private enum class Screen { Home, Dashboard, Preview, WidgetSettings }
+
+    private var screen = Screen.Home
+    private val widgetEntry get() = launcherConfig || intent.action == EDIT_WIDGET
     private val historyRanges = listOf(7, 30, HISTORY_DAYS)
     private var historyRange = historyRanges.first()
     private var selectedDayOffset = 0
-    private var expanded = false
+    private var dashboardScrollY = 0
     private var backRegistered = false
-    private val backCallback by lazy { OnBackInvokedCallback { showGallery() } }
+    private val backCallback by lazy { OnBackInvokedCallback { goBack() } }
     private var selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var draft: Appearance? = null
     private var restoredScroll: Int? = null
@@ -81,22 +83,28 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         updates.restore(savedInstanceState)
         restoredScroll = savedInstanceState?.getInt("scrollY")
+        dashboardScrollY = savedInstanceState?.getInt("dashboardScrollY") ?: 0
         designId = savedInstanceState?.getString("designId") ?: "classic"
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
-        onHome = savedInstanceState?.getBoolean("onHome") ?: (intent.action == EDIT_WIDGET || launcherConfig)
-        onDashboard = savedInstanceState?.getBoolean("onDashboard") == true
+        val intentKind = WidgetKind.entries.firstOrNull { it.name == intent.action }
+        screen = Screen.entries.firstOrNull { it.name == savedInstanceState?.getString("screen") }
+            ?: when {
+                widgetEntry -> Screen.WidgetSettings
+                intentKind != null -> Screen.Preview
+                else -> Screen.Home
+            }
         historyRange = savedInstanceState?.getInt("historyRange")?.takeIf { it in historyRanges } ?: 7
         selectedDayOffset = (savedInstanceState?.getInt("selectedDayOffset") ?: 0).coerceIn(0, historyRange - 1)
-        kind = WidgetKind.entries.firstOrNull { it.name == (savedInstanceState?.getString("kind") ?: intent.action) }
-            ?: WidgetKind.Unlocks
-        expanded = savedInstanceState?.getBoolean("expanded") ?: WidgetKind.entries.any { it.name == intent.action }
         selectedId = savedInstanceState?.getInt("selectedId")
             ?: intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        if (launcherConfig && selectedId !in UnlockRefresh.ids(this)) {
+        val placedKind = if (widgetEntry) WidgetKind.entries.firstOrNull { selectedId in it.ids(this) } else null
+        if (widgetEntry && placedKind == null) {
             finish()
             return
         }
+        kind = placedKind ?: WidgetKind.entries.firstOrNull { it.name == savedInstanceState?.getString("kind") }
+            ?: intentKind ?: WidgetKind.Unlocks
         if (savedInstanceState?.containsKey("opacity") == true) {
             draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
                 savedInstanceState.getString("draftDesign") ?: "classic",
@@ -179,12 +187,11 @@ class MainActivity : Activity() {
         outState.putString("designId", designId)
         outState.putInt("columns", columns)
         outState.putInt("rows", rows)
-        outState.putBoolean("onHome", onHome)
-        outState.putBoolean("onDashboard", onDashboard)
+        outState.putString("screen", screen.name)
         outState.putInt("historyRange", historyRange)
         outState.putInt("selectedDayOffset", selectedDayOffset)
-        outState.putBoolean("expanded", expanded)
         outState.putInt("scrollY", scroll.scrollY)
+        outState.putInt("dashboardScrollY", dashboardScrollY)
         outState.putInt("selectedId", selectedId)
         draft?.let {
             outState.putInt("opacity", it.opacity)
@@ -201,31 +208,23 @@ class MainActivity : Activity() {
         headerRegion.removeAllViews()
         content.removeAllViews()
         footer.removeAllViews()
-        with(ui) {
-            headerRegion.place(header())
-            if (!expanded && !launcherConfig) {
-                headerRegion.place(equalRow(listOf(
-                    button("Gallery", selected = !onHome && !onDashboard, quiet = true) { showGallery() },
-                    button("On home", selected = onHome, quiet = true) { showHome() },
-                    button("Dashboard", selected = onDashboard, quiet = true) { showDashboard() },
-                )), top = 6)
-            }
-            body = content
-        }
-        when {
-            expanded -> renderDetails()
-            onHome -> renderHome()
-            onDashboard -> renderDashboard()
-            else -> renderGallery()
+        with(ui) { headerRegion.place(header()) }
+        body = content
+        when (screen) {
+            Screen.Home -> renderHome()
+            Screen.Dashboard -> renderDashboard()
+            Screen.Preview -> renderDetails()
+            Screen.WidgetSettings -> renderWidgetSettings()
         }
         footer.visibility = if (footer.childCount == 0) View.GONE else View.VISIBLE
-        if (Build.VERSION.SDK_INT >= 33 && backRegistered != expanded) {
-            if (expanded) {
+        val canGoBack = screen != Screen.Home
+        if (Build.VERSION.SDK_INT >= 33 && backRegistered != canGoBack) {
+            if (canGoBack) {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
             } else {
                 onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
             }
-            backRegistered = expanded
+            backRegistered = canGoBack
         }
         scroll.post { scroll.scrollTo(0, offset) }
     }
@@ -233,18 +232,18 @@ class MainActivity : Activity() {
     private fun header() = with(ui) {
         LinearLayout(this@MainActivity).apply {
             gravity = Gravity.CENTER_VERTICAL
-            val title = if (expanded) button("Gallery", quiet = true) { showGallery() }.apply {
-                decorate(this, R.drawable.ic_arrow_left, 18, accent)
-            } else text("Widgets", 22, heading = true).apply {
-                decorate(this, R.mipmap.ic_launcher, 30)
+            if (screen == Screen.Home) {
+                addView(text("Widgets", 28, heading = true), LinearLayout.LayoutParams(0, -2, 1f))
+                val target = if (dark) "Light" else "Dark"
+                addView(button(target, quiet = true) { toggleTheme() }.apply {
+                    contentDescription = "Switch to ${target.lowercase()} mode"
+                    decorate(this, if (dark) R.drawable.ic_sun else R.drawable.ic_moon, 17, accent)
+                }, LinearLayout.LayoutParams(-2, -2))
+            } else {
+                addView(button("Back", quiet = true) { goBack() }.apply {
+                    decorate(this, R.drawable.ic_arrow_left, 18, accent)
+                }, LinearLayout.LayoutParams(-2, -2))
             }
-            title.gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-            val target = if (dark) "Light" else "Dark"
-            addView(button(target, quiet = true) { toggleTheme() }.apply {
-                contentDescription = "Switch to ${target.lowercase()} mode"
-                decorate(this, if (dark) R.drawable.ic_sun else R.drawable.ic_moon, 17, accent)
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         }
     }
 
@@ -254,125 +253,192 @@ class MainActivity : Activity() {
         recreate()
     }
 
-    private fun showGallery() {
-        if (!expanded && !onHome && !onDashboard) return
-        expanded = false
-        onHome = false
-        onDashboard = false
+    private fun goBack() {
+        if (widgetEntry || (screen == Screen.Preview && WidgetKind.entries.any { it.name == intent.action })) {
+            finish()
+            return
+        }
+        screen = when (screen) {
+            Screen.Home -> return
+            Screen.Dashboard -> Screen.Home
+            Screen.Preview, Screen.WidgetSettings -> {
+                restoredScroll = dashboardScrollY
+                Screen.Dashboard
+            }
+        }
         render()
     }
 
-    private fun showHome() {
-        if (onHome) return
-        onHome = true
-        onDashboard = false
+    private fun showDashboard(feature: WidgetKind) {
+        kind = feature
+        screen = Screen.Dashboard
+        historyRange = historyRanges.first()
+        selectedDayOffset = 0
         render()
-    }
-
-    private fun showDashboard() {
-        if (onDashboard) return
-        onHome = false
-        onDashboard = true
-        render()
-        refreshHistory()
     }
 
     private fun refreshHistory() {
         UnlockRefresh.enqueue(this) {
             runOnUiThread {
-                if (onDashboard && !isFinishing && !isDestroyed) render(preserveScroll = true)
+                if (screen == Screen.Dashboard && !isFinishing && !isDestroyed) render(preserveScroll = true)
             }
         }
     }
 
     private fun renderDashboard() = with(ui) {
         val today = LocalDate.now()
-        val days = DailyHistory.read(this@MainActivity, today, historyRange)
-        val selected = days.lastIndex - selectedDayOffset
-        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+        val days = DailyHistory.read(this@MainActivity, today, HISTORY_DAYS)
         val number = NumberFormat.getIntegerInstance()
+        val usageAllowed = Readings.hasUsageAccess(this@MainActivity)
 
-        body.place(text("History", 32, heading = true))
-        body.place(equalRow(historyRanges.map { range ->
-            button("$range days", selected = historyRange == range) {
-                historyRange = range
-                selectedDayOffset = selectedDayOffset.coerceAtMost(range - 1)
-                render(preserveScroll = true)
+        body.place(text(kind.title, 32, heading = true))
+        when (kind) {
+            WidgetKind.Unlocks -> {
+                val values = days.map { if (it.date == today) it.unlocks ?: reading.count else it.unlocks }
+                showHistory("Daily phone unlocks", days, values, number::format)
+                if (!usageAllowed) usageAccessControl("Allow Usage Access to count phone unlocks.")
             }
-        }), top = 12)
-        body.place(LinearLayout(this@MainActivity).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(button("‹", quiet = true) { selectHistoryDay(selectedDayOffset + 1) }.apply {
-                contentDescription = "Previous day"
-                isEnabled = selected > 0
-            }, LinearLayout.LayoutParams(dp(50), -2))
-            val dayLabel = if (selected == days.lastIndex) "Today" else days[selected].date.format(date)
-            addView(text(dayLabel, 15).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(button("›", quiet = true) { selectHistoryDay(selectedDayOffset - 1) }.apply {
-                contentDescription = "Next day"
-                isEnabled = selected < days.lastIndex
-            }, LinearLayout.LayoutParams(dp(50), -2))
-        }, top = 4)
+            WidgetKind.Sleep -> {
+                showHistory("Overnight sleep estimate", days, days.map { it.sleepMinutes }) {
+                    "${it / 60}h ${it % 60}m"
+                }
+                if (!usageAllowed) usageAccessControl("Allow Usage Access to estimate sleep from phone activity.")
+            }
+            WidgetKind.Feed -> {
+                val feed = currentReading(kind)
+                body.place(text("Items seen today across all feeds", 15, muted), top = 12)
+                body.place(text(feed.count?.let(number::format) ?: "No count yet", 36, heading = true), top = 4)
+                body.place(text("Instagram, YouTube, X and Reddit", 14, muted), top = 8)
+                if (!FeedCounter.connected) feedControls()
+                showHistory("Instagram Reels history", days, days.map { it.reels }, number::format)
+            }
+        }
 
-        fun metric(title: String, values: List<Int?>, format: (Int) -> String) {
-            val recorded = values.count { it != null }
-            val result = values[selected]?.let(format) ?: "No reading"
-            body.place(column().apply {
-                background = shape(panel, 16)
-                setPadding(dp(14), dp(12), dp(14), dp(10))
-                place(text(title, 14, muted))
-                place(text(result, 26, heading = true), top = 2)
-                place(HistoryChart(this@MainActivity, values, selected, accent, muted, line) { index ->
-                    selectHistoryDay(days.lastIndex - index)
-                }.apply {
-                    contentDescription = "$title, $recorded of $historyRange days recorded"
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                }, top = 8, height = 44)
+        body.place(text("Home screen widget", 20, heading = true), top = 24)
+        body.place(button("Preview and add", primary = true) {
+            designId = kind.design(this@MainActivity, "").id
+            columns = 2
+            rows = 2
+            openFromDashboard(Screen.Preview)
+        }, top = 8)
+        if (kind.ids(this@MainActivity).isNotEmpty()) {
+            body.place(button("Edit placed widgets") {
+                selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
+                draft = null
+                columns = 2
+                rows = 2
+                openFromDashboard(Screen.WidgetSettings)
             }, top = 8)
         }
-        metric("Sleep estimate", days.map { it.sleepMinutes }) { "${it / 60}h ${it % 60}m" }
-        metric("Instagram Reels", days.map { it.reels }, number::format)
-        metric("Phone unlocks", days.map { it.unlocks }, number::format)
-        if (!Readings.hasUsageAccess(this@MainActivity)) {
-            body.place(button("Enable Usage Access") { askForUsageAccess() }, top = 12)
+
+        if (kind == WidgetKind.Sleep) {
+            body.place(text("Sleep schedule", 20, heading = true), top = 24)
+            sleepControls()
         }
-        if (!FeedCounter.connected) {
-            body.place(button("Enable Reel tracking") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, top = 8)
+        if (kind == WidgetKind.Feed && FeedCounter.connected) {
+            body.place(button("Manage feed tracking", quiet = true) { openFeedSettings() }, top = 12)
         }
     }
 
-    private fun selectHistoryDay(offset: Int) {
-        if (offset == selectedDayOffset) return
-        selectedDayOffset = offset
-        render(preserveScroll = true)
+    private fun openFromDashboard(destination: Screen) {
+        dashboardScrollY = scroll.scrollY
+        screen = destination
+        render()
+    }
+
+    private fun showHistory(title: String, days: List<HistoryDay>, values: List<Int?>, format: (Int) -> String) = with(ui) {
+        val panelView = column().apply {
+            background = shape(panel, 20, line)
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            place(text(title, 16, heading = true))
+        }
+        body.place(panelView, top = 16)
+        if (values.all { it == null }) {
+            panelView.place(text("No readings yet", 18, muted), top = 8)
+            return@with
+        }
+
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+        val result = text("", 40, heading = true).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val dayLabel = text("", 15).apply { gravity = Gravity.CENTER }
+        val chart = HistoryChart(this@MainActivity, accent, muted, line).apply {
+            // The labelled day buttons provide the same navigation for accessibility.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        lateinit var previous: View
+        lateinit var next: View
+        lateinit var rangeButtons: List<View>
+
+        fun updateHistory() {
+            val selected = days.lastIndex - selectedDayOffset
+            val label = if (selectedDayOffset == 0) "Today" else days[selected].date.format(date)
+            val value = values[selected]?.let(format) ?: "No reading"
+            dayLabel.text = label
+            result.contentDescription = "$label, $value"
+            result.text = value
+            previous.isEnabled = selectedDayOffset < historyRange - 1
+            next.isEnabled = selectedDayOffset > 0
+            val window = values.takeLast(historyRange)
+            chart.visibility = if (window.any { it != null }) View.VISIBLE else View.GONE
+            chart.show(window, window.lastIndex - selectedDayOffset)
+            rangeButtons.forEachIndexed { index, button ->
+                button.isSelected = historyRanges[index] == historyRange
+            }
+        }
+        fun selectDay(offset: Int) {
+            if (offset !in 0 until historyRange || offset == selectedDayOffset) return
+            selectedDayOffset = offset
+            updateHistory()
+        }
+
+        previous = button("‹", quiet = true) { selectDay(selectedDayOffset + 1) }.apply {
+            contentDescription = "Previous day"
+        }
+        next = button("›", quiet = true) { selectDay(selectedDayOffset - 1) }.apply {
+            contentDescription = "Next day"
+        }
+        chart.onDaySelected = { index -> selectDay(historyRange - 1 - index) }
+        rangeButtons = historyRanges.map { range ->
+            button("$range days", quiet = true) {
+                if (historyRange != range) {
+                    historyRange = range
+                    selectedDayOffset = selectedDayOffset.coerceAtMost(range - 1)
+                    updateHistory()
+                }
+            }
+        }
+
+        panelView.place(result, top = 8)
+        panelView.place(LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(previous, LinearLayout.LayoutParams(dp(48), -2))
+            addView(dayLabel, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(next, LinearLayout.LayoutParams(dp(48), -2))
+        }, top = 8)
+        panelView.place(chart, top = 4, height = 88)
+        panelView.place(equalRow(rangeButtons), top = 8)
+        updateHistory()
     }
 
     @SuppressLint("GestureBackNavigation") // Android 13 and later use the registered callback.
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (Build.VERSION.SDK_INT < 33 && expanded) showGallery() else super.onBackPressed()
+        if (Build.VERSION.SDK_INT < 33 && screen != Screen.Home) goBack() else super.onBackPressed()
     }
 
-    private fun renderGallery() = with(ui) {
-        body.place(actionRow("App Unlocks", "Daily phone unlocks", R.drawable.ic_lock_keyhole) {
-            kind = WidgetKind.Unlocks
-            expanded = true
-            render()
-        }, top = 6)
-        body.place(actionRow("Sleep", "Estimated overnight sleep", R.drawable.ic_moon) {
-            kind = WidgetKind.Sleep
-            expanded = true
-            render()
-        }, top = 8)
-        body.place(actionRow("Feed Activity", "Instagram, YouTube, X and Reddit", R.drawable.ic_panels_top_left) {
-            kind = WidgetKind.Feed
-            designId = FeedReadings.combined.id
-            expanded = true
-            render()
-        }, top = 8)
-        footer.place(actionRow("Check for updates", "Widgets ${updates.version}") {
-            updates.check()
+    private fun renderHome() = with(ui) {
+        body.place(actionRow("App Unlocks", "How often you unlock your phone", R.drawable.ic_lock_keyhole) {
+            showDashboard(WidgetKind.Unlocks)
         })
+        body.place(actionRow("Sleep", "Your overnight sleep estimate", R.drawable.ic_moon) {
+            showDashboard(WidgetKind.Sleep)
+        }, top = 8)
+        body.place(actionRow("Feed Activity", "Items seen across your feeds", R.drawable.ic_panels_top_left) {
+            showDashboard(WidgetKind.Feed)
+        }, top = 8)
+        footer.place(button("Check for updates", quiet = true) { updates.check() })
     }
 
     override fun onDestroy() {
@@ -394,28 +460,20 @@ class MainActivity : Activity() {
         val preview = ImageView(this@MainActivity)
         val size = previewSize
         updatePreview(preview, appearance, size, if (useSample) sample(kind) else actual)
-        body.place(text(kind.title, 34, heading = true))
-        body.place(text(if (kind == WidgetKind.Sleep) "Estimated from overnight phone activity"
-            else if (kind == WidgetKind.Feed) "Items seen today, across all feeds or one feed" else "Daily phone unlocks", 15, muted), top = 4)
+        body.place(text("${kind.title} widget", 32, heading = true))
         body.place(previewStage(preview, appearance, size, useSample), top = 16, height = stageHeight())
         showPreviewControls(kind, design.id) {
             designId = it
             render(preserveScroll = true)
         }
-        if (kind == WidgetKind.Sleep) sleepControls()
-        if (kind == WidgetKind.Feed) feedControls()
-        if (kind != WidgetKind.Feed && !Readings.hasUsageAccess(this@MainActivity)) {
-            body.place(button("Enable Usage Access", quiet = true) { askForUsageAccess() }, top = 8)
-        }
         footer.place(button("Add to home", primary = true) { pin(kind, design, appearance) })
     }
 
-    private fun renderHome() = with(ui) {
-        val placed = UnlockRefresh.ids(this@MainActivity).sorted()
-        body.place(text("Widget settings", 32, heading = true))
+    private fun renderWidgetSettings() = with(ui) {
+        val placed = kind.ids(this@MainActivity).sorted()
+        body.place(text("${kind.title} widget settings", 28, heading = true))
         if (placed.isEmpty()) {
-            body.place(text("Add a widget to customize it here.", 15, muted), top = 10)
-            body.place(button("Browse designs", primary = true) { showGallery() }, top = 16)
+            body.place(text("No placed widgets", 15, muted), top = 8)
             return@with
         }
 
@@ -423,11 +481,11 @@ class MainActivity : Activity() {
             selectedId = it
             draft = null
         }
-        if (placed.size > 1 && !launcherConfig) {
+        if (placed.size > 1 && !widgetEntry) {
             placed.chunked(2).forEach { row ->
                 body.place(equalRow(row.map { widgetId ->
                     val savedDesign = WidgetAppearance.read(this@MainActivity, widgetId).design
-                    val name = placedKind(widgetId).design(this@MainActivity, savedDesign).title
+                    val name = kind.design(this@MainActivity, savedDesign).title
                     button("${placed.indexOf(widgetId) + 1} · $name", selected = widgetId == id) {
                         if (selectedId != widgetId) {
                             selectedId = widgetId
@@ -439,7 +497,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val kind = placedKind(id)
         val reading = currentReading(kind)
         val saved = WidgetAppearance.read(this@MainActivity, id).let {
             it.copy(design = kind.design(this@MainActivity, it.design).id)
@@ -528,9 +585,10 @@ class MainActivity : Activity() {
         }
         val choices = if (kind == WidgetKind.Feed) FeedReadings.designs else Catalog.designs(this@MainActivity)
         val currentDesign = kind.design(this@MainActivity, current)
+        val label = if (kind == WidgetKind.Feed) "Feed" else "Design"
         body.place(equalRow(listOf(
-            actionRow(if (kind == WidgetKind.Feed) "Feed" else "Design", currentDesign.title) {
-                showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Design")
+            actionRow(label, currentDesign.title) {
+                showPicker(AlertDialog.Builder(this@MainActivity).setTitle(label)
                     .setSingleChoiceItems(choices.map { it.title }.toTypedArray(), choices.indexOf(currentDesign)) { dialog, index ->
                         dialog.dismiss()
                         select(choices[index].id)
@@ -600,8 +658,7 @@ class MainActivity : Activity() {
 
     private fun stageHeight(): Int {
         val height = resources.configuration.screenHeightDp
-        return if (expanded) (height * .39f).toInt().coerceIn(128, 330)
-        else (height * .34f).toInt().coerceIn(128, 268)
+        return (height * .34f).toInt().coerceIn(128, 268)
     }
 
     private fun previewStage(preview: ImageView, appearance: Appearance, size: SizeF, sample: Boolean = false) = with(ui) {
@@ -655,9 +712,7 @@ class MainActivity : Activity() {
 
     private fun askForUsageAccess() {
         AlertDialog.Builder(this).setTitle("Usage Access")
-            .setMessage(if (onDashboard)
-                "Allow Usage Access so Widgets can count unlocks and estimate sleep from phone activity."
-            else if (kind == WidgetKind.Sleep)
+            .setMessage(if (kind == WidgetKind.Sleep)
                 "Allow Usage Access so Widgets can estimate sleep from screen and unlock events on this device."
             else "Allow Usage Access so Widgets can count today’s lock-screen events on this device.")
             .setNegativeButton("Cancel", null)
@@ -670,8 +725,10 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun placedKind(id: Int) =
-        WidgetKind.entries.firstOrNull { id in it.ids(this) } ?: WidgetKind.Unlocks
+    private fun usageAccessControl(message: String) = with(ui) {
+        body.place(text(message, 14, muted), top = 12)
+        body.place(button("Enable Usage Access") { askForUsageAccess() }, top = 8)
+    }
 
     private fun currentReading(kind: WidgetKind) = when (kind) {
         WidgetKind.Unlocks -> reading
@@ -680,10 +737,16 @@ class MainActivity : Activity() {
     }
 
     private fun feedControls() = with(ui) {
-        body.place(text("Feed Activity reads visible items in these four apps. Only daily counts are saved on this phone.", 14, muted), top = 12)
-        body.place(button(if (FeedCounter.connected) "Manage feed tracking" else "Enable feed tracking", quiet = true) {
+        body.place(text("Feed tracking is off. Daily counts stay on this phone.", 14, muted), top = 8)
+        body.place(button("Enable feed tracking") { openFeedSettings() }, top = 8)
+    }
+
+    private fun openFeedSettings() {
+        try {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }, top = 8)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Open Accessibility in Android settings.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun sample(kind: WidgetKind): Reading {
@@ -706,6 +769,7 @@ class MainActivity : Activity() {
                 android.app.TimePickerDialog(this@MainActivity, { _, hour, minute ->
                     SleepReadings.save(this@MainActivity, update(java.time.LocalTime.of(hour, minute)))
                     sleepReading = SleepReadings.read(this@MainActivity)
+                    refreshHistory()
                     render(preserveScroll = true)
                 }, time.hour, time.minute, android.text.format.DateFormat.is24HourFormat(this@MainActivity)).show()
             }, top = 8)

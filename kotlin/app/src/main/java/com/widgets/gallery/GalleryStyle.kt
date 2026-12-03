@@ -61,18 +61,34 @@ internal class GalleryStyle(private val activity: Activity) {
         gravity = Gravity.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         isSelected = selected
+        val disabledState = intArrayOf(-android.R.attr.state_enabled)
+        val selectedState = intArrayOf(android.R.attr.state_selected)
         setTextColor(ColorStateList(
-            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(muted, if (primary) onAccent else if (selected) accent else textColor)
+            arrayOf(disabledState, selectedState, intArrayOf()),
+            intArrayOf(muted, if (primary) onAccent else accent, if (primary) onAccent else textColor)
         ))
-        val fill = if (primary) accent else if (selected) selectedFill else if (quiet) Color.TRANSPARENT else panel
-        background = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), shape(panel, 13, line))
-            addState(intArrayOf(), RippleDrawable(
+        fun surface(active: Boolean): RippleDrawable {
+            val fill = when {
+                primary -> accent
+                active -> selectedFill
+                quiet -> Color.TRANSPARENT
+                else -> panel
+            }
+            val border = when {
+                primary || quiet -> null
+                active -> 0xff71717d.toInt()
+                else -> line
+            }
+            return RippleDrawable(
                 ColorStateList.valueOf(if (primary == dark) 0x33000000 else 0x26ffffff),
-                shape(fill, 13, if (primary || quiet) null else if (selected) 0xff71717d.toInt() else line),
+                shape(fill, 13, border),
                 shape(Color.WHITE, 13)
-            ))
+            )
+        }
+        background = StateListDrawable().apply {
+            addState(disabledState, shape(panel, 13, line))
+            addState(selectedState, surface(active = true))
+            addState(intArrayOf(), surface(active = false))
         }
         setOnClickListener { action() }
     }
