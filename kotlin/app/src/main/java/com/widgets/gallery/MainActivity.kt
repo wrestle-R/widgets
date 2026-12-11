@@ -35,6 +35,7 @@ import java.time.format.FormatStyle
 import java.util.UUID
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.widgets.gallery.AppPage as Screen
 
 class MainActivity : Activity() {
     private val ui by lazy { GalleryStyle(this) }
@@ -53,14 +54,15 @@ class MainActivity : Activity() {
     private var reading = Reading.sample
     private val previewSize: SizeF
         get() = SizeF(columns * 62f, rows * 62f)
-    private enum class Screen { Home, Dashboard, Preview, WidgetSettings }
+    private var navigation = PageHistory()
+    private var renderGeneration = 0
+    private var discardPrompt: AlertDialog? = null
 
     private var screen = Screen.Home
     private val widgetEntry get() = launcherConfig || intent.action == EDIT_WIDGET
     private val historyRanges = listOf(7, 30, HISTORY_DAYS)
     private var historyRange = historyRanges.first()
     private var selectedDayOffset = 0
-    private var dashboardScrollY = 0
     private var backRegistered = false
     private val backCallback by lazy { OnBackInvokedCallback { goBack() } }
     private var selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -84,7 +86,6 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         updates.restore(savedInstanceState)
         restoredScroll = savedInstanceState?.getInt("scrollY")
-        dashboardScrollY = savedInstanceState?.getInt("dashboardScrollY") ?: 0
         designId = savedInstanceState?.getString("designId") ?: "classic"
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
@@ -92,7 +93,7 @@ class MainActivity : Activity() {
         screen = Screen.entries.firstOrNull { it.name == savedInstanceState?.getString("screen") }
             ?: when {
                 widgetEntry -> Screen.WidgetSettings
-                intentKind != null -> Screen.Preview
+                intentKind != null -> Screen.Dashboard
                 else -> Screen.Home
             }
         historyRange = savedInstanceState?.getInt("historyRange")?.takeIf { it in historyRanges } ?: 7
@@ -100,10 +101,6 @@ class MainActivity : Activity() {
         selectedId = savedInstanceState?.getInt("selectedId")
             ?: intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val placedKind = if (widgetEntry) WidgetKind.entries.firstOrNull { selectedId in it.ids(this) } else null
-        if (widgetEntry && placedKind == null) {
-            finish()
-            return
-        }
         kind = placedKind ?: WidgetKind.entries.firstOrNull { it.name == savedInstanceState?.getString("kind") }
             ?: intentKind ?: WidgetKind.Unlocks
         if (savedInstanceState?.containsKey("opacity") == true) {
@@ -112,6 +109,15 @@ class MainActivity : Activity() {
                 WidgetColor.fromId(savedInstanceState.getString("draftColor")),
                 savedInstanceState.getBoolean("draftMinimal"))
         }
+
+        @Suppress("DEPRECATION")
+        val savedTrail = savedInstanceState?.getParcelableArrayList<Bundle>("pageTrail").orEmpty()
+        navigation = PageHistory(savedTrail.mapNotNull { entry ->
+            val page = Screen.entries.firstOrNull { it.name == entry.getString("page") } ?: return@mapNotNull null
+            PageLocation(page, entry.getString("feature") ?: kind.name, entry.getInt("y"),
+                entry.getInt("range", 7), entry.getInt("day"))
+        })
+        if (launcherConfig) setResult(RESULT_CANCELED)
 
         headerRegion = ui.column().apply { setPadding(ui.dp(20), ui.dp(4), ui.dp(20), ui.dp(6)) }
         content = ui.column().apply { setPadding(ui.dp(20), ui.dp(14), ui.dp(20), ui.dp(18)) }
@@ -192,8 +198,16 @@ class MainActivity : Activity() {
         outState.putInt("historyRange", historyRange)
         outState.putInt("selectedDayOffset", selectedDayOffset)
         outState.putInt("scrollY", scroll.scrollY)
-        outState.putInt("dashboardScrollY", dashboardScrollY)
         outState.putInt("selectedId", selectedId)
+        outState.putParcelableArrayList("pageTrail", ArrayList(navigation.entries.map { entry ->
+            Bundle().apply {
+                putString("page", entry.page.name)
+                putString("feature", entry.feature)
+                putInt("y", entry.scrollY)
+                putInt("range", entry.historyRange)
+                putInt("day", entry.dayOffset)
+            }
+        }))
         draft?.let {
             outState.putInt("opacity", it.opacity)
             outState.putBoolean("light", it.light)
@@ -205,7 +219,8 @@ class MainActivity : Activity() {
 
     private fun render(preserveScroll: Boolean = false) {
         val offset = restoredScroll ?: if (preserveScroll) scroll.scrollY else 0
-        restoredScroll = null
+        restoredScroll = offset
+        val generation = ++renderGeneration
         headerRegion.removeAllViews()
         content.removeAllViews()
         footer.removeAllViews()
@@ -216,6 +231,10 @@ class MainActivity : Activity() {
             Screen.Dashboard -> renderDashboard()
             Screen.Preview -> renderDetails()
             Screen.WidgetSettings -> renderWidgetSettings()
+            Screen.History -> renderHistoryPage()
+            Screen.Widgets -> renderWidgetsPage()
+            Screen.FeatureSettings -> renderFeatureSettings()
+            Screen.Settings -> renderAppSettings()
         }
         footer.visibility = if (footer.childCount == 0) View.GONE else View.VISIBLE
         val canGoBack = screen != Screen.Home
@@ -227,23 +246,45 @@ class MainActivity : Activity() {
             }
             backRegistered = canGoBack
         }
-        scroll.post { scroll.scrollTo(0, offset) }
+        scroll.post {
+            if (generation == renderGeneration) {
+                scroll.scrollTo(0, offset)
+                restoredScroll = null
+            }
+        }
+    }
+
+    private fun pageTitle(page: Screen): String = when (page) {
+        Screen.Home -> "Today"
+        Screen.Dashboard -> kind.title
+        Screen.History -> "History"
+        Screen.Widgets -> "Widgets"
+        Screen.Preview -> "Add widget"
+        Screen.WidgetSettings -> "Edit widget"
+        Screen.FeatureSettings -> if (kind == WidgetKind.Sleep) "Sleep schedule" else "Tracking"
+        Screen.Settings -> "App settings"
     }
 
     private fun header() = with(ui) {
         LinearLayout(this@MainActivity).apply {
             gravity = Gravity.CENTER_VERTICAL
             if (screen == Screen.Home) {
-                addView(text("Widgets", 28, heading = true), LinearLayout.LayoutParams(0, -2, 1f))
-                val target = if (dark) "Light" else "Dark"
-                addView(button(target, quiet = true) { toggleTheme() }.apply {
-                    contentDescription = "Switch to ${target.lowercase()} mode"
-                    decorate(this, if (dark) R.drawable.ic_sun else R.drawable.ic_moon, 17, accent)
-                }, LinearLayout.LayoutParams(-2, -2))
+                addView(text("Widgets", 26, heading = true), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(button("Settings", quiet = true) { navigate(Screen.Settings) }, LinearLayout.LayoutParams(-2, -2))
             } else {
-                addView(button("Back", quiet = true) { goBack() }.apply {
+                val parent = navigation.parent
+                val label = when {
+                    parent != null -> pageTitle(parent.page)
+                    launcherConfig -> "Cancel"
+                    widgetEntry -> "Close"
+                    else -> "Today"
+                }
+                addView(button(label, quiet = true) { goBack() }.apply {
                     decorate(this, R.drawable.ic_arrow_left, 18, accent)
+                    contentDescription = if (parent != null) "Back to $label" else label
                 }, LinearLayout.LayoutParams(-2, -2))
+                addView(text(pageTitle(screen), 15, muted).apply { gravity = Gravity.END },
+                    LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
     }
@@ -254,31 +295,73 @@ class MainActivity : Activity() {
         recreate()
     }
 
-    private fun goBack() {
-        if (widgetEntry || (screen == Screen.Preview && WidgetKind.entries.any { it.name == intent.action })) {
-            finish()
-            return
-        }
-        screen = when (screen) {
-            Screen.Home -> return
-            Screen.Dashboard -> Screen.Home
-            Screen.Preview, Screen.WidgetSettings -> {
-                restoredScroll = dashboardScrollY
-                Screen.Dashboard
-            }
-        }
+    private fun currentLocation() = PageLocation(screen, kind.name, restoredScroll ?: scroll.scrollY, historyRange, selectedDayOffset)
+
+    private fun navigate(destination: Screen) {
+        navigation.push(currentLocation())
+        screen = destination
+        restoredScroll = 0
         render()
     }
 
+    private fun hasUnsavedAppearance(): Boolean = screen == Screen.WidgetSettings && draft?.let {
+        it != WidgetAppearance.read(this, selectedId)
+    } == true
+
+    private fun confirmLeaving(action: () -> Unit) {
+        if (!hasUnsavedAppearance()) { action(); return }
+        if (discardPrompt?.isShowing == true) return
+        discardPrompt = showPicker(AlertDialog.Builder(this).setTitle("Discard changes?")
+            .setMessage("Your widget still has unsaved changes.")
+            .setNegativeButton("Keep editing", null)
+            .setPositiveButton("Discard") { _, _ -> draft = null; action() })
+    }
+
+    private fun goBack() = confirmLeaving { leavePage() }
+
+    private fun leavePage() {
+        draft = null
+        val parent = navigation.pop()
+        if (parent != null) {
+            screen = parent.page
+            kind = WidgetKind.entries.firstOrNull { it.name == parent.feature } ?: kind
+            historyRange = parent.historyRange
+            selectedDayOffset = parent.dayOffset
+            restoredScroll = parent.scrollY
+            render()
+        } else if (widgetEntry || WidgetKind.entries.any { it.name == intent.action }) finish()
+        else if (screen != Screen.Home) {
+            screen = Screen.Home
+            restoredScroll = 0
+            render()
+        }
+    }
+
     private fun showDashboard(feature: WidgetKind) {
+        navigation.push(currentLocation())
         kind = feature
         screen = Screen.Dashboard
         historyRange = historyRanges.first()
-        selectedDayOffset = if (feature == WidgetKind.Sleep) sleepReading.sleep?.let {
-            val date = java.time.Instant.ofEpochMilli(it.wakeTime).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-            java.time.temporal.ChronoUnit.DAYS.between(date, LocalDate.now()).toInt().coerceIn(0, 6)
-        } ?: 0 else 0
+        selectedDayOffset = 0
+        restoredScroll = 0
         render()
+    }
+
+    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        if (newIntent.action == Intent.ACTION_MAIN) return
+        confirmLeaving {
+            intent = newIntent
+            selectedId = newIntent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            kind = WidgetKind.entries.firstOrNull { selectedId in it.ids(this) }
+                ?: WidgetKind.entries.firstOrNull { it.name == newIntent.action } ?: WidgetKind.Unlocks
+            navigation.clear()
+            draft = null
+            screen = if (widgetEntry) Screen.WidgetSettings else Screen.Dashboard
+            if (launcherConfig) setResult(RESULT_CANCELED)
+            restoredScroll = 0
+            render()
+        }
     }
 
     private fun refreshHistory() {
@@ -294,69 +377,143 @@ class MainActivity : Activity() {
     }
 
     private fun renderDashboard() = with(ui) {
+        body.place(text(kind.title, 28, heading = true))
+        val current = currentReading(kind)
+        val allowed = if (kind == WidgetKind.Feed) FeedCounter.connected else Readings.hasUsageAccess(this@MainActivity)
+        val label = when (kind) {
+            WidgetKind.Unlocks -> "Phone unlocks today"
+            WidgetKind.Sleep -> "Last completed night · estimated"
+            WidgetKind.Feed -> "Items seen today across all feeds"
+        }
+        body.place(text(label, 14, muted), top = 8)
+        body.place(text(current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
+            ?: if (allowed) "No reading yet" else "Set up tracking", if (current.count != null || current.sleep != null) 48 else 26,
+            heading = true).apply { fontFeatureSettings = "tnum" }, top = 12)
+        if (kind == WidgetKind.Sleep && current.sleep != null) showSleepPeriods(body, current.sleep)
+        if (!allowed) {
+            if (kind == WidgetKind.Feed) feedControls()
+            else usageAccessControl(if (kind == WidgetKind.Sleep) "Allow Usage Access to estimate sleep from phone activity."
+                else "Allow Usage Access to count phone unlocks. Your counts stay on this phone.")
+        }
+        body.place(actionRow("History", if (kind == WidgetKind.Feed) "Daily Instagram Reels totals" else "Daily totals over 7, 30 or 90 days") {
+            selectedDayOffset = 0
+            if (kind == WidgetKind.Sleep) {
+                val date = current.sleep?.let { java.time.Instant.ofEpochMilli(it.wakeTime).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+                selectedDayOffset = date?.let { java.time.temporal.ChronoUnit.DAYS.between(it, LocalDate.now()).toInt().coerceIn(0, 6) } ?: 0
+            }
+            navigate(Screen.History)
+        }, top = 24)
+        val count = kind.ids(this@MainActivity).size
+        body.place(actionRow("Home screen widgets", if (count == 0) "Add your first widget" else "$count ${if (count == 1) "widget" else "widgets"} · add or customize") {
+            navigate(Screen.Widgets)
+        }, top = 8)
+        body.place(actionRow(if (kind == WidgetKind.Sleep) "Sleep schedule" else "Tracking settings",
+            when (kind) {
+                WidgetKind.Sleep -> "Your usual bedtime and wake time"
+                WidgetKind.Unlocks -> "Usage Access and live widget updates"
+                WidgetKind.Feed -> if (FeedCounter.connected) "Feed tracking is on" else "Feed tracking is off"
+            }) { navigate(Screen.FeatureSettings) }, top = 8)
+    }
+
+    private fun showSleepPeriods(container: LinearLayout, sleep: SleepEstimate) = with(ui) {
+        sleep.periods.forEachIndexed { index, period ->
+            container.place(text("${if (sleep.periods.size > 1) "Period ${index + 1} · " else ""}${period.interval}", 14), top = 12)
+            if (sleep.periods.size > 1) container.place(text(period.duration, 13, muted), top = 3)
+        }
+        if (sleep.awakeMinutes > 0) container.place(text("${sleep.awakeMinutes} min awake, excluded from sleep.", 13, muted), top = 10)
+    }
+
+    private fun renderHistoryPage() = with(ui) {
+        body.place(text("${kind.title} history", 28, heading = true))
         val today = LocalDate.now()
         val days = DailyHistory.read(this@MainActivity, today, HISTORY_DAYS)
-        val number = NumberFormat.getIntegerInstance()
-        val usageAllowed = Readings.hasUsageAccess(this@MainActivity)
-
-        body.place(text(kind.title, 28, heading = true))
         when (kind) {
-            WidgetKind.Unlocks -> {
-                body.place(text("Each time you unlock your phone.", 15, muted), top = 6)
-                if (!usageAllowed) usageAccessControl("Allow Usage Access to start counting unlocks.")
-                val values = days.map { if (it.date == today) reading.count else it.unlocks }
-                showHistory("Unlock history", days, values, format = number::format)
-            }
+            WidgetKind.Unlocks -> showHistory("Daily phone unlocks", days,
+                days.map { if (it.date == today) reading.count else it.unlocks }, format = NumberFormat.getIntegerInstance()::format)
             WidgetKind.Sleep -> {
-                body.place(text("Sleep periods estimated from phone activity.", 15, muted), top = 6)
-                if (!usageAllowed) usageAccessControl("Allow Usage Access to estimate your sleep.")
                 val live = sleepReading.sleep
-                val wakeDate = live?.let { java.time.Instant.ofEpochMilli(it.wakeTime).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
-                val estimates = days.map { if (it.date == wakeDate) live else it.sleep }
-                val values = days.mapIndexed { index, day -> estimates[index]?.minutes ?: day.sleepMinutes }
-                showHistory("Sleep history", days, values, estimates) { "${it / 60}h ${it % 60}m" }
-                body.place(text("Your usual night", 19, heading = true), top = 24)
-                body.place(text("These times help find your overnight sleep. Brief phone use splits it into separate periods.", 14, muted), top = 6)
-                sleepControls()
-            }
-            WidgetKind.Feed -> {
-                val feed = currentReading(kind)
-                body.place(text("Instagram, YouTube, X and Reddit", 15, muted), top = 6)
-                if (!FeedCounter.connected) feedControls()
-                body.place(text("All feeds today", 14, muted), top = 20)
-                body.place(text(feed.count?.let(number::format) ?: "Tracking off", 40, heading = true).apply {
-                    fontFeatureSettings = "tnum"
-                }, top = 6)
-                showHistory("Instagram Reels history", days, days.map { it.reels }, format = number::format)
-                body.place(text("History currently covers Instagram Reels. The total above includes all enabled feeds.", 13, muted), top = 8)
-                if (FeedCounter.connected) {
-                    body.place(button("Manage feed tracking", quiet = true) { openFeedSettings() }, top = 12)
+                val date = live?.let { java.time.Instant.ofEpochMilli(it.wakeTime).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+                val estimates = days.map { if (it.date == date) live else it.sleep }
+                showHistory("Estimated sleep", days, days.mapIndexed { index, day -> estimates[index]?.minutes ?: day.sleepMinutes }, estimates) {
+                    "${it / 60}h ${it % 60}m"
                 }
             }
-        }
-
-        body.place(text("Home screen", 19, heading = true), top = 24)
-        body.place(actionRow("Add a widget", "Choose a style and preview it") {
-            designId = kind.design(this@MainActivity, "").id
-            columns = 2
-            rows = 2
-            openFromDashboard(Screen.Preview)
-        }, top = 10)
-        if (kind.ids(this@MainActivity).isNotEmpty()) {
-            body.place(actionRow("Customize widgets", "Edit the widgets on your home screen") {
-                selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
-                draft = null
-                columns = 2
-                rows = 2
-                openFromDashboard(Screen.WidgetSettings)
-            }, top = 8)
+            WidgetKind.Feed -> {
+                body.place(text("Instagram Reels only. All-feed totals are available on the activity page.", 14, muted), top = 8)
+                showHistory("Instagram Reels", days, days.map { it.reels }, format = NumberFormat.getIntegerInstance()::format)
+            }
         }
     }
 
-    private fun openFromDashboard(destination: Screen) {
-        dashboardScrollY = scroll.scrollY
-        screen = destination
-        render()
+    private fun startNewWidget() {
+        draft = null
+        designId = kind.design(this, "").id
+        columns = 2
+        rows = 2
+        navigate(Screen.Preview)
+    }
+
+    private fun renderWidgetsPage() = with(ui) {
+        body.place(text("${kind.title} widgets", 28, heading = true))
+        val ids = kind.ids(this@MainActivity).sorted()
+        if (ids.isEmpty()) {
+            body.place(text("No widgets on your home screen yet.", 16, muted), top = 12)
+            body.place(text("Preview a widget, then add it to your home screen.", 14, muted), top = 8)
+        } else {
+            body.place(text("Choose a widget to change its appearance.", 14, muted), top = 8)
+            ids.forEachIndexed { index, id ->
+                val appearance = WidgetAppearance.read(this@MainActivity, id)
+                val design = kind.design(this@MainActivity, appearance.design)
+                body.place(actionRow("${design.title} · ${index + 1}",
+                    "${if (appearance.light) "Light" else "Dark"} · ${appearance.color.title} · ${appearance.opacity}% opacity") {
+                    selectedId = id
+                    draft = null
+                    columns = 2
+                    rows = 2
+                    navigate(Screen.WidgetSettings)
+                }, top = 12)
+            }
+        }
+        footer.place(button("Add widget", primary = true) { startNewWidget() })
+    }
+
+    private fun renderFeatureSettings() = with(ui) {
+        body.place(text(if (kind == WidgetKind.Sleep) "Sleep schedule" else "${kind.title} tracking", 28, heading = true))
+        if (kind == WidgetKind.Feed) {
+            body.place(text(if (FeedCounter.connected) "Tracking is on" else "Tracking is off", 18), top = 16)
+            body.place(text("Counts visible items in Instagram, YouTube, X and Reddit. Only totals are saved on this phone.", 14, muted), top = 8)
+            body.place(button("Open feed tracking settings") { openFeedSettings() }, top = 16)
+        } else {
+            body.place(actionRow("Usage Access", if (Readings.hasUsageAccess(this@MainActivity)) "Allowed · tap to manage" else "Not allowed · tap to enable") {
+                askForUsageAccess()
+            }, top = 16)
+            if (kind == WidgetKind.Sleep) {
+                body.place(text("Your usual times help find overnight sleep. A brief phone check separates sleep into periods.", 14, muted), top = 20)
+                sleepControls()
+            } else {
+                body.place(text("Live widget updates", 19, heading = true), top = 24)
+                body.place(text("Update your widgets after each unlock. Android shows a persistent notification while this is on.", 14, muted), top = 8)
+                body.place(button(if (LiveUnlockService.running) "Turn off live updates" else "Turn on live updates") {
+                    if (LiveUnlockService.running) {
+                        LiveUnlockService.setEnabled(this@MainActivity, false)
+                        LiveUnlockService.stop(this@MainActivity)
+                        render(preserveScroll = true)
+                    } else enableLiveUnlocks()
+                }.apply { isEnabled = kind.ids(this@MainActivity).isNotEmpty() }, top = 12)
+                if (kind.ids(this@MainActivity).isEmpty()) body.place(text("Add an App Unlocks widget to use live updates.", 13, muted), top = 8)
+            }
+        }
+    }
+
+    private fun renderAppSettings() = with(ui) {
+        body.place(text("App settings", 28, heading = true))
+        body.place(text("Appearance", 18, heading = true), top = 24)
+        body.place(equalRow(listOf(
+            button("Light", selected = !dark) { if (dark) toggleTheme() },
+            button("Dark", selected = dark) { if (!dark) toggleTheme() },
+        )), top = 12)
+        body.place(text("This changes the app. Each home screen widget has its own appearance.", 13, muted), top = 8)
+        body.place(actionRow("Check for updates", "Widgets ${updates.version}") { updates.check() }, top = 24)
     }
 
     private fun showHistory(
@@ -490,7 +647,6 @@ class MainActivity : Activity() {
             if (FeedCounter.connected) "Items seen today" else "Choose to enable feed tracking", R.drawable.ic_panels_top_left) {
             showDashboard(WidgetKind.Feed)
         }, top = 12)
-        footer.place(button("Check for updates", quiet = true) { updates.check() })
     }
 
     override fun onDestroy() {
@@ -524,8 +680,9 @@ class MainActivity : Activity() {
     private fun renderWidgetSettings() = with(ui) {
         val placed = kind.ids(this@MainActivity).sorted()
         body.place(text("${kind.title} widget settings", 28, heading = true))
-        if (placed.isEmpty()) {
-            body.place(text("No placed widgets", 15, muted), top = 8)
+        if (placed.isEmpty() || (widgetEntry && selectedId !in placed)) {
+            body.place(text("This widget is no longer on your home screen.", 16, muted), top = 12)
+            if (!launcherConfig) body.place(button("Add a widget") { startNewWidget() }, top = 16)
             return@with
         }
 
@@ -533,22 +690,6 @@ class MainActivity : Activity() {
             selectedId = it
             draft = null
         }
-        if (placed.size > 1 && !widgetEntry) {
-            placed.chunked(2).forEach { row ->
-                body.place(equalRow(row.map { widgetId ->
-                    val savedDesign = WidgetAppearance.read(this@MainActivity, widgetId).design
-                    val name = kind.design(this@MainActivity, savedDesign).title
-                    button("${placed.indexOf(widgetId) + 1} · $name", selected = widgetId == id) {
-                        if (selectedId != widgetId) {
-                            selectedId = widgetId
-                            draft = null
-                            render(preserveScroll = true)
-                        }
-                    }
-                }), top = 8)
-            }
-        }
-
         val reading = currentReading(kind)
         val saved = WidgetAppearance.read(this@MainActivity, id).let {
             it.copy(design = kind.design(this@MainActivity, it.design).id)
@@ -589,9 +730,14 @@ class MainActivity : Activity() {
                 finish()
                 return@button
             }
-            draft = null
-            render(preserveScroll = true)
-            Toast.makeText(this@MainActivity, if (updated) "Appearance saved" else "Widget removed", Toast.LENGTH_SHORT).show()
+            if (updated) {
+                draft = null
+                leavePage()
+                Toast.makeText(this@MainActivity, "Widget saved", Toast.LENGTH_SHORT).show()
+            } else {
+                draft = null
+                render(preserveScroll = true)
+            }
         }
         save.isEnabled = launcherConfig || appearance != saved
         body.place(SeekBar(this@MainActivity).apply {
@@ -615,19 +761,18 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
         }, top = 2)
-        if (kind == WidgetKind.Unlocks && !launcherConfig) {
-            body.place(text("Update the counter after each unlock with a persistent notification.", 14, muted), top = 12)
-            body.place(button(if (LiveUnlockService.running) "Turn off live unlock count" else "Turn on live unlock count", quiet = true) {
-                if (LiveUnlockService.running) {
-                    LiveUnlockService.setEnabled(this@MainActivity, false)
-                    LiveUnlockService.stop(this@MainActivity)
-                    render(preserveScroll = true)
-                } else {
-                    enableLiveUnlocks()
-                }
-            }, top = 8)
-        }
         footer.place(save)
+        if (widgetEntry && !launcherConfig && navigation.parent == null) {
+            body.place(button("View ${kind.title} activity", quiet = true) {
+                confirmLeaving {
+                    draft = null
+                    navigation.push(PageLocation(Screen.Home, kind.name))
+                    screen = Screen.Dashboard
+                    restoredScroll = 0
+                    render()
+                }
+            }, top = 16)
+        }
     }
 
     private fun showPreviewControls(kind: WidgetKind, current: String, select: (String) -> Unit) = with(ui) {
