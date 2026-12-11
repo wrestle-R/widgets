@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -51,7 +53,12 @@ class MainActivity : Activity() {
     private var designId = "classic"
     private var columns = 2
     private var rows = 2
-    private var reading = Reading.sample
+    private var reading = Reading(null, emptyList(), "Loading")
+    private var feedReading = Reading(null, emptyList(), "Loading", isFeed = true)
+    private var history = emptyList<HistoryDay>()
+    private var loadingReadings = true
+    private var readingError = false
+    private var readingGeneration = 0
     private val previewSize: SizeF
         get() = SizeF(columns * 62f, rows * 62f)
     private var navigation = PageHistory()
@@ -70,6 +77,24 @@ class MainActivity : Activity() {
     private var restoredScroll: Int? = null
     private val launcherConfig get() = intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
     private val liveUnlockPermission = 86
+    private val trackingObserver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            refreshHistory()
+            if (screen == Screen.FeatureSettings || screen == Screen.Dashboard || screen == Screen.Home) render(preserveScroll = true)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(TRACKING_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(trackingObserver, filter, RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(trackingObserver, filter)
+    }
+
+    override fun onStop() {
+        unregisterReceiver(trackingObserver)
+        super.onStop()
+    }
 
     override fun attachBaseContext(base: Context) {
         val mode = base.getSharedPreferences("app_appearance", MODE_PRIVATE)
@@ -153,8 +178,6 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (isFinishing) return
-        reading = Readings.read(this)
-        sleepReading = SleepReadings.read(this)
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
         LiveUnlockService.ensureStarted(this)
         UnlockRefresh.schedule(this)
@@ -166,6 +189,9 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == liveUnlockPermission && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             enableLiveUnlocks()
+        } else if (requestCode == liveUnlockPermission) {
+            Toast.makeText(this, "Notifications are off. Allow them in Android settings to enable live updates.", Toast.LENGTH_LONG).show()
+            render(preserveScroll = true)
         }
     }
 
@@ -174,10 +200,20 @@ class MainActivity : Activity() {
             askForUsageAccess()
             return
         }
-        if (WidgetKind.Unlocks.ids(this).isEmpty()) return
+        if (WidgetKind.Unlocks.ids(this).isEmpty()) {
+            Toast.makeText(this, "Add an App Unlocks widget to use live updates.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), liveUnlockPermission)
+            val prefs = getSharedPreferences("unlock_updates", MODE_PRIVATE)
+            if (prefs.getBoolean("asked_notifications", false) && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                openAndroidSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                    "Allow Widgets notifications in Android settings, then try live updates again.")
+            } else {
+                prefs.edit().putBoolean("asked_notifications", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), liveUnlockPermission)
+            }
             return
         }
         LiveUnlockService.setEnabled(this, true)
@@ -197,7 +233,7 @@ class MainActivity : Activity() {
         outState.putString("screen", screen.name)
         outState.putInt("historyRange", historyRange)
         outState.putInt("selectedDayOffset", selectedDayOffset)
-        outState.putInt("scrollY", scroll.scrollY)
+        outState.putInt("scrollY", restoredScroll ?: scroll.scrollY)
         outState.putInt("selectedId", selectedId)
         outState.putParcelableArrayList("pageTrail", ArrayList(navigation.entries.map { entry ->
             Bundle().apply {
@@ -365,21 +401,65 @@ class MainActivity : Activity() {
     }
 
     private fun refreshHistory() {
+        val generation = ++readingGeneration
+        loadingReadings = true
+        readingError = false
+        if (!Readings.hasUsageAccess(this)) {
+            reading = Reading(null, emptyList(), "Enable Usage Access")
+            sleepReading = Reading(null, emptyList(), "Enable Usage Access", isSleep = true)
+        }
+        // The worker also saves history. Phone-event queries never block navigation or taps.
         UnlockRefresh.enqueue(this) {
+            val snapshot = runCatching {
+                val context = applicationContext
+                ReadingSnapshot(Readings.read(context), SleepReadings.read(context), FeedReadings.read(context),
+                    DailyHistory.read(context, LocalDate.now(), HISTORY_DAYS))
+            }
             runOnUiThread {
-                if (!isFinishing && !isDestroyed && (screen == Screen.Home || screen == Screen.Dashboard)) {
-                    reading = Readings.read(this)
-                    sleepReading = SleepReadings.read(this)
-                    render(preserveScroll = true)
-                }
+                if (isFinishing || isDestroyed || generation != readingGeneration) return@runOnUiThread
+                val wasLoading = loadingReadings
+                loadingReadings = false
+                snapshot.fold({ next ->
+                    val changed = reading != next.unlocks || sleepReading != next.sleep ||
+                        feedReading != next.feed || history != next.history
+                    reading = next.unlocks
+                    sleepReading = next.sleep
+                    feedReading = next.feed
+                    history = next.history
+                    if ((changed || wasLoading) && !hasUnsavedAppearance() && discardPrompt?.isShowing != true &&
+                        screen != Screen.FeatureSettings && screen != Screen.Settings) render(preserveScroll = true)
+                }, {
+                    readingError = true
+                    if (!hasUnsavedAppearance()) render(preserveScroll = true)
+                })
             }
         }
+    }
+
+    private data class ReadingSnapshot(val unlocks: Reading, val sleep: Reading, val feed: Reading, val history: List<HistoryDay>)
+
+    private fun readingAvailable(feature: WidgetKind): Boolean = currentReading(feature).let { it.count != null || it.sleep != null }
+
+    private fun emptyReadingLabel(feature: WidgetKind): String = when {
+        (feature == WidgetKind.Feed && !feedTrackingEnabled(this)) ||
+            (feature != WidgetKind.Feed && !Readings.hasUsageAccess(this)) -> if (feature == WidgetKind.Feed) "Tracking off" else "Set up tracking"
+        feature == WidgetKind.Feed && !FeedCounter.connected && feedTrackingEnabled(this) -> "Connecting…"
+        loadingReadings -> "Loading…"
+        readingError || (feature == WidgetKind.Unlocks && reading.count == null) ||
+            (feature == WidgetKind.Sleep && sleepReading.label == "Sleep unavailable") -> "Reading unavailable"
+        feature == WidgetKind.Sleep -> "No estimate yet"
+        else -> "No reading yet"
+    }
+
+    private fun retryReadings() {
+        refreshHistory()
+        render(preserveScroll = true)
     }
 
     private fun renderDashboard() = with(ui) {
         body.place(text(kind.title, 28, heading = true))
         val current = currentReading(kind)
-        val allowed = if (kind == WidgetKind.Feed) FeedCounter.connected else Readings.hasUsageAccess(this@MainActivity)
+        val allowed = if (kind == WidgetKind.Feed) feedTrackingEnabled(this@MainActivity) else Readings.hasUsageAccess(this@MainActivity)
         val label = when (kind) {
             WidgetKind.Unlocks -> "Phone unlocks today"
             WidgetKind.Sleep -> "Last completed night · estimated"
@@ -387,9 +467,22 @@ class MainActivity : Activity() {
         }
         body.place(text(label, 14, muted), top = 8)
         body.place(text(current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
-            ?: if (allowed) "No reading yet" else "Set up tracking", if (current.count != null || current.sleep != null) 48 else 26,
+            ?: emptyReadingLabel(kind), if (current.count != null || current.sleep != null) 48 else 26,
             heading = true).apply { fontFeatureSettings = "tnum" }, top = 12)
         if (kind == WidgetKind.Sleep && current.sleep != null) showSleepPeriods(body, current.sleep)
+        if (kind == WidgetKind.Sleep && allowed && current.sleep == null) {
+            val schedule = SleepReadings.schedule(this@MainActivity)
+            body.place(text("Usual schedule · ${schedule.bedtime.format(DateTimeFormatter.ofPattern("HH:mm"))} to ${schedule.wakeTime.format(DateTimeFormatter.ofPattern("HH:mm"))}", 14, muted), top = 12)
+        }
+        if (allowed && !loadingReadings && !readingAvailable(kind)) {
+            body.place(text(if (kind == WidgetKind.Sleep && !readingError && sleepReading.label != "Sleep unavailable")
+                "Your first estimate appears after a night of phone inactivity. Check that your usual sleep times are correct."
+            else "We couldn't read this activity. Try refreshing it.", 14, muted), top = 12)
+            body.place(button("Refresh reading", quiet = true) { retryReadings() }, top = 8)
+        }
+        if (kind == WidgetKind.Feed && !feedTrackingEnabled(this@MainActivity) && current.count != null) {
+            body.place(text("Tracking paused. This total includes only items counted before it stopped.", 14, muted), top = 8)
+        }
         if (!allowed) {
             if (kind == WidgetKind.Feed) feedControls()
             else usageAccessControl(if (kind == WidgetKind.Sleep) "Allow Usage Access to estimate sleep from phone activity."
@@ -426,7 +519,7 @@ class MainActivity : Activity() {
     private fun renderHistoryPage() = with(ui) {
         body.place(text("${kind.title} history", 28, heading = true))
         val today = LocalDate.now()
-        val days = DailyHistory.read(this@MainActivity, today, HISTORY_DAYS)
+        val days = history.takeIf { it.lastOrNull()?.date == today } ?: historyDates(today, HISTORY_DAYS).map { HistoryDay(it, null, null, null) }
         when (kind) {
             WidgetKind.Unlocks -> showHistory("Daily phone unlocks", days,
                 days.map { if (it.date == today) reading.count else it.unlocks }, format = NumberFormat.getIntegerInstance()::format)
@@ -480,8 +573,9 @@ class MainActivity : Activity() {
     private fun renderFeatureSettings() = with(ui) {
         body.place(text(if (kind == WidgetKind.Sleep) "Sleep schedule" else "${kind.title} tracking", 28, heading = true))
         if (kind == WidgetKind.Feed) {
-            body.place(text(if (FeedCounter.connected) "Tracking is on" else "Tracking is off", 18), top = 16)
+            body.place(text(if (FeedCounter.connected) "Tracking is on" else if (feedTrackingEnabled(this@MainActivity)) "Connecting to feed tracking…" else "Tracking is off", 18), top = 16)
             body.place(text("Counts visible items in Instagram, YouTube, X and Reddit. Only totals are saved on this phone.", 14, muted), top = 8)
+            body.place(text("In Android Accessibility, open downloaded apps and turn on Feed Activity. If Android blocks it, open Widgets in App info and choose Allow restricted settings first.", 14, muted), top = 12)
             body.place(button("Open feed tracking settings") { openFeedSettings() }, top = 16)
         } else {
             body.place(actionRow("Usage Access", if (Readings.hasUsageAccess(this@MainActivity)) "Allowed · tap to manage" else "Not allowed · tap to enable") {
@@ -527,10 +621,19 @@ class MainActivity : Activity() {
         }
         body.place(panelView, top = 20)
         if (values.all { it == null }) {
-            panelView.place(text("No readings yet", 22, heading = true), top = 16)
-            panelView.place(text(if (kind == WidgetKind.Sleep)
-                "Your first estimate appears after a night of phone inactivity."
-            else "Daily totals will appear here as you use your phone.", 14, muted), top = 8)
+            panelView.place(text(if (loadingReadings) "Loading history…" else if (readingError) "History unavailable" else "No history yet", 22, heading = true), top = 16)
+            if (!loadingReadings) {
+                val allowed = if (kind == WidgetKind.Feed) feedTrackingEnabled(this@MainActivity) else Readings.hasUsageAccess(this@MainActivity)
+                panelView.place(text(when {
+                    readingError -> "Try refreshing your activity."
+                    !allowed -> "Enable tracking from the activity page to start recording daily totals."
+                    kind == WidgetKind.Sleep -> "History appears after your first overnight estimate."
+                    else -> "Daily totals will appear here as you use your phone."
+                }, 14, muted), top = 8)
+                panelView.place(button(if (readingError) "Try again" else "Back to ${kind.title}", quiet = true) {
+                    if (readingError) retryReadings() else goBack()
+                }, top = 12)
+            }
             return@with
         }
 
@@ -631,25 +734,27 @@ class MainActivity : Activity() {
 
     private fun renderHome() = with(ui) {
         val number = NumberFormat.getIntegerInstance()
-        val feed = FeedReadings.read(this@MainActivity)
+        val feed = feedReading
         body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted))
         body.place(text("Today", 32, heading = true), top = 6)
-        body.place(metricRow("App Unlocks", reading.count?.let(number::format) ?: "Set up",
-            if (reading.count != null) "Phone unlocks today" else "Allow access to start counting", R.drawable.ic_lock_keyhole) {
+        body.place(metricRow("App Unlocks", reading.count?.let(number::format) ?: emptyReadingLabel(WidgetKind.Unlocks),
+            if (reading.count != null) "Phone unlocks today" else if (Readings.hasUsageAccess(this@MainActivity)) "View phone activity" else "Allow access to start counting", R.drawable.ic_lock_keyhole) {
             showDashboard(WidgetKind.Unlocks)
         }, top = 20)
-        body.place(metricRow("Sleep", sleepReading.sleep?.duration ?: "No estimate yet",
+        body.place(metricRow("Sleep", sleepReading.sleep?.duration ?: emptyReadingLabel(WidgetKind.Sleep),
             sleepReading.sleep?.let { if (it.periods.size > 1) "${it.periods.size} periods · last night" else "Last night's estimate" }
-                ?: "Set your usual sleep times", R.drawable.ic_moon) {
+                ?: if (Readings.hasUsageAccess(this@MainActivity)) "View your sleep schedule and history" else "Allow access to estimate sleep", R.drawable.ic_moon) {
             showDashboard(WidgetKind.Sleep)
         }, top = 12)
-        body.place(metricRow("Feed Activity", feed.count?.let(number::format) ?: "Tracking off",
-            if (FeedCounter.connected) "Items seen today" else "Choose to enable feed tracking", R.drawable.ic_panels_top_left) {
+        body.place(metricRow("Feed Activity", feed.count?.let(number::format) ?: emptyReadingLabel(WidgetKind.Feed),
+            if (FeedCounter.connected) "Items seen today" else if (feedTrackingEnabled(this@MainActivity)) "Connecting to feed tracking" else if (feed.count != null) "Tracking paused · view details" else "Choose to enable feed tracking", R.drawable.ic_panels_top_left) {
             showDashboard(WidgetKind.Feed)
         }, top = 12)
     }
 
     override fun onDestroy() {
+        readingGeneration++
+        discardPrompt?.dismiss()
         updates.close()
         super.onDestroy()
     }
@@ -908,42 +1013,38 @@ class MainActivity : Activity() {
     }
 
     private fun askForUsageAccess() {
-        AlertDialog.Builder(this).setTitle("Usage Access")
-            .setMessage(if (kind == WidgetKind.Sleep)
-                "Allow Usage Access so Widgets can estimate sleep from screen and unlock events on this device."
-            else "Allow Usage Access so Widgets can count today’s lock-screen events on this device.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Open settings") { _, _ ->
-                try {
-                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this, "Open Usage Access in Android settings.", Toast.LENGTH_LONG).show()
-                }
-            }.show()
+        openAndroidSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), "Open Usage Access in Android settings, choose Widgets and allow access.")
+    }
+
+    private fun openAndroidSettings(target: Intent, fallback: String) {
+        try {
+            startActivity(target)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, fallback, Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, fallback, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun usageAccessControl(message: String) = with(ui) {
         body.place(text(message, 14, muted), top = 12)
-        body.place(button("Allow Usage Access", primary = true) { askForUsageAccess() }, top = 8)
+        body.place(text("In Android settings, choose Widgets and turn on Usage Access. Then come back here.", 13, muted), top = 8)
+        body.place(button("Open Usage Access", primary = true) { askForUsageAccess() }, top = 12)
     }
 
     private fun currentReading(kind: WidgetKind) = when (kind) {
         WidgetKind.Unlocks -> reading
         WidgetKind.Sleep -> sleepReading
-        WidgetKind.Feed -> FeedReadings.read(this)
+        WidgetKind.Feed -> feedReading
     }
 
     private fun feedControls() = with(ui) {
-        body.place(text("Feed tracking is off. Daily counts stay on this phone.", 14, muted), top = 8)
-        body.place(button("Enable feed tracking", primary = true) { openFeedSettings() }, top = 8)
+        body.place(text("Feed tracking is off. To start, open Android Accessibility, choose downloaded apps, and turn on Feed Activity.", 14, muted), top = 12)
+        body.place(button("Set up feed tracking", primary = true) { openFeedSettings() }, top = 12)
     }
 
     private fun openFeedSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Open Accessibility in Android settings.", Toast.LENGTH_LONG).show()
-        }
+        openAndroidSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Open Android Accessibility, choose Widgets, then turn on Feed Activity.")
     }
 
     private fun sample(kind: WidgetKind): Reading {
@@ -965,7 +1066,6 @@ class MainActivity : Activity() {
             body.place(actionRow(label, format.format(java.util.Date.from(date))) {
                 android.app.TimePickerDialog(this@MainActivity, { _, hour, minute ->
                     SleepReadings.save(this@MainActivity, update(java.time.LocalTime.of(hour, minute)))
-                    sleepReading = SleepReadings.read(this@MainActivity)
                     refreshHistory()
                     render(preserveScroll = true)
                 }, time.hour, time.minute, android.text.format.DateFormat.is24HourFormat(this@MainActivity)).show()

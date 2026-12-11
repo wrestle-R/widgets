@@ -171,7 +171,7 @@ internal class GalleryStyle(private val activity: Activity) {
                 setColorFilter(muted)
             }, LinearLayout.LayoutParams(dp(18), dp(18)))
         })
-        place(text(value, 32, heading = true).apply {
+        place(text(value, if (value.any(Char::isDigit)) 32 else 22, heading = true).apply {
             fontFeatureSettings = "tnum"
             isAccessibilityHeading = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

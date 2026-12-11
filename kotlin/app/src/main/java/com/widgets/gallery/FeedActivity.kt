@@ -1,6 +1,8 @@
 package com.widgets.gallery
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
@@ -72,6 +74,17 @@ internal fun readFeedDay(saved: Map<String, *>, date: LocalDate, tracking: Boole
         if (tracking) "Today" else "Tracking off", isFeed = true)
 }
 
+internal const val TRACKING_STATE_CHANGED = "com.widgets.gallery.TRACKING_STATE_CHANGED"
+
+internal fun trackingStateChanged(context: Context) {
+    context.sendBroadcast(Intent(TRACKING_STATE_CHANGED).setPackage(context.packageName))
+}
+
+internal fun feedTrackingEnabled(context: Context): Boolean =
+    context.getSystemService(AccessibilityManager::class.java)
+        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        .any { it.resolveInfo.serviceInfo.packageName == context.packageName && it.resolveInfo.serviceInfo.name == FeedCounter::class.java.name }
+
 class FeedCounter : AccessibilityService() {
     companion object {
         @Volatile internal var connected = false
@@ -85,11 +98,13 @@ class FeedCounter : AccessibilityService() {
 
     override fun onServiceConnected() {
         connected = true
+        trackingStateChanged(this)
         UnlockRefresh.enqueue(this, WidgetKind.Feed.ids(this))
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         connected = false
+        trackingStateChanged(this)
         UnlockRefresh.enqueue(this, WidgetKind.Feed.ids(this))
         return super.onUnbind(intent)
     }

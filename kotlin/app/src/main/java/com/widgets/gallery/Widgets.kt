@@ -85,6 +85,10 @@ internal object Readings {
         if (!hasUsageAccess(context)) return Reading(null, emptyList(), "Enable Usage Access")
         val start = day.minusDays((historyDays.coerceIn(1, 7) - 1).toLong()).atStartOfDay(zone).toInstant().toEpochMilli()
         val end = minOf(now.toEpochMilli(), day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+        if (end == start) {
+            val totals = DailyHistory.unlockTotals(context) + (day to 0)
+            return Reading(0, weeklyUnlocks(day, totals, 0), "Unlocks today", dailyUnlocks = totals)
+        }
         val events = usageEvents(context, start, end, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
             ?: return Reading(null, emptyList(), "Unlock count unavailable")
         val samples = sequence {

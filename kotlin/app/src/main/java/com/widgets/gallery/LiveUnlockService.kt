@@ -1,6 +1,9 @@
 package com.widgets.gallery
 
 import android.app.Notification
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -39,12 +42,14 @@ class LiveUnlockService : Service() {
             return START_NOT_STICKY
         }
         running = true
+        trackingStateChanged(this)
         UnlockRefresh.enqueue(this)
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
+        trackingStateChanged(this)
         super.onDestroy()
     }
 
@@ -64,12 +69,12 @@ class LiveUnlockService : Service() {
         fun ensureStarted(context: Context) {
             if (!running && context.getSharedPreferences("unlock_updates", MODE_PRIVATE)
                     .getBoolean("enabled", true) && Readings.hasUsageAccess(context)
-                && WidgetKind.Unlocks.ids(context).isNotEmpty()) start(context)
+                && WidgetKind.Unlocks.ids(context).isNotEmpty()
+                && (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)) start(context)
         }
 
         fun start(context: Context): Boolean = try {
             context.startForegroundService(Intent(context, LiveUnlockService::class.java))
-            running = true
             true
         } catch (_: IllegalStateException) {
             false
