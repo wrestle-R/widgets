@@ -74,11 +74,21 @@ class MainActivity : Activity() {
     private val backCallback by lazy { OnBackInvokedCallback { goBack() } }
     private var selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var draft: Appearance? = null
+    private var newWidgetBase: Appearance? = null
+    private var advancedAppearance = false
+    private var updateEditorReading: (() -> Unit)? = null
+    private var pendingPinToken: String? = null
+    private var pinAwaitingReturn = false
+    private var pinPending = false
     private var restoredScroll: Int? = null
     private val launcherConfig get() = intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
     private val liveUnlockPermission = 86
     private val trackingObserver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == WIDGET_PIN_CONFIRMED) {
+                checkPinResult()
+                return
+            }
             refreshHistory()
             if (screen == Screen.FeatureSettings || screen == Screen.Dashboard || screen == Screen.Home) render(preserveScroll = true)
         }
@@ -86,7 +96,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        val filter = IntentFilter(TRACKING_STATE_CHANGED)
+        val filter = IntentFilter(TRACKING_STATE_CHANGED).apply { addAction(WIDGET_PIN_CONFIRMED) }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(trackingObserver, filter, RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(trackingObserver, filter)
     }
@@ -110,6 +120,11 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates.restore(savedInstanceState)
+        advancedAppearance = savedInstanceState?.getBoolean("advancedAppearance") ?: false
+        pendingPinToken = savedInstanceState?.getString("pendingPinToken")
+        pinPending = savedInstanceState?.getBoolean("pinPending") ?: false
+        pinAwaitingReturn = savedInstanceState?.getBoolean("pinAwaitingReturn") ?: false
+        newWidgetBase = savedInstanceState?.getBundle("newWidgetBase")?.let(::readAppearance)
         restoredScroll = savedInstanceState?.getInt("scrollY")
         designId = savedInstanceState?.getString("designId") ?: "classic"
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
@@ -178,12 +193,33 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (isFinishing) return
+        checkPinResult()
+        if (pinPending && pinAwaitingReturn) {
+            pinPending = false
+            pinAwaitingReturn = false
+        }
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
         LiveUnlockService.ensureStarted(this)
         UnlockRefresh.schedule(this)
         refreshHistory()
         render(preserveScroll = true)
     }
+
+    override fun onPause() {
+        if (pinPending) pinAwaitingReturn = true
+        super.onPause()
+    }
+
+    private fun appearanceBundle(value: Appearance) = Bundle().apply {
+        putInt("opacity", value.opacity)
+        putBoolean("light", value.light)
+        putString("design", value.design)
+        putString("color", value.color.name)
+        putBoolean("minimal", value.minimal)
+    }
+
+    private fun readAppearance(value: Bundle) = Appearance(value.getInt("opacity", 100), value.getBoolean("light"),
+        value.getString("design") ?: "classic", WidgetColor.fromId(value.getString("color")), value.getBoolean("minimal"))
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
@@ -226,6 +262,11 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         updates.save(outState)
+        outState.putBoolean("advancedAppearance", advancedAppearance)
+        outState.putString("pendingPinToken", pendingPinToken)
+        outState.putBoolean("pinPending", pinPending)
+        outState.putBoolean("pinAwaitingReturn", pinAwaitingReturn)
+        newWidgetBase?.let { outState.putBundle("newWidgetBase", appearanceBundle(it)) }
         outState.putString("kind", kind.name)
         outState.putString("designId", designId)
         outState.putInt("columns", columns)
@@ -257,6 +298,7 @@ class MainActivity : Activity() {
         val offset = restoredScroll ?: if (preserveScroll) scroll.scrollY else 0
         restoredScroll = offset
         val generation = ++renderGeneration
+        updateEditorReading = null
         headerRegion.removeAllViews()
         content.removeAllViews()
         footer.removeAllViews()
@@ -340,8 +382,12 @@ class MainActivity : Activity() {
         render()
     }
 
+    private fun savedAppearance(id: Int): Appearance = WidgetAppearance.read(this, id).let {
+        it.copy(design = kind.design(this, it.design).id)
+    }
+
     private fun hasUnsavedAppearance(): Boolean = screen == Screen.WidgetSettings && draft?.let {
-        it != WidgetAppearance.read(this, selectedId)
+        it != savedAppearance(selectedId)
     } == true
 
     private fun confirmLeaving(action: () -> Unit) {
@@ -357,6 +403,10 @@ class MainActivity : Activity() {
 
     private fun leavePage() {
         draft = null
+        newWidgetBase = null
+        advancedAppearance = false
+        pendingPinToken = null
+        pinPending = false
         val parent = navigation.pop()
         if (parent != null) {
             screen = parent.page
@@ -385,7 +435,18 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
-        if (newIntent.action == Intent.ACTION_MAIN) return
+        if (newIntent.action == Intent.ACTION_MAIN) {
+            if (widgetEntry) confirmLeaving {
+                intent = newIntent
+                navigation.clear()
+                draft = null
+                selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
+                screen = Screen.Home
+                restoredScroll = 0
+                render()
+            }
+            return
+        }
         confirmLeaving {
             intent = newIntent
             selectedId = newIntent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -426,11 +487,13 @@ class MainActivity : Activity() {
                     sleepReading = next.sleep
                     feedReading = next.feed
                     history = next.history
-                    if ((changed || wasLoading) && !hasUnsavedAppearance() && discardPrompt?.isShowing != true &&
+                    if (screen == Screen.Preview || screen == Screen.WidgetSettings) updateEditorReading?.invoke()
+                    else if ((changed || wasLoading) && !hasUnsavedAppearance() && discardPrompt?.isShowing != true &&
                         screen != Screen.FeatureSettings && screen != Screen.Settings) render(preserveScroll = true)
                 }, {
                     readingError = true
-                    if (!hasUnsavedAppearance()) render(preserveScroll = true)
+                    if (screen == Screen.Preview || screen == Screen.WidgetSettings) updateEditorReading?.invoke()
+                    else if (!hasUnsavedAppearance()) render(preserveScroll = true)
                 })
             }
         }
@@ -540,7 +603,12 @@ class MainActivity : Activity() {
 
     private fun startNewWidget() {
         draft = null
+        selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
         designId = kind.design(this, "").id
+        newWidgetBase = Appearance(light = !ui.dark, design = designId)
+        advancedAppearance = false
+        pendingPinToken = null
+        pinPending = false
         columns = 2
         rows = 2
         navigate(Screen.Preview)
@@ -557,10 +625,10 @@ class MainActivity : Activity() {
             ids.forEachIndexed { index, id ->
                 val appearance = WidgetAppearance.read(this@MainActivity, id)
                 val design = kind.design(this@MainActivity, appearance.design)
-                body.place(actionRow("${design.title} · ${index + 1}",
-                    "${if (appearance.light) "Light" else "Dark"} · ${appearance.color.title} · ${appearance.opacity}% opacity") {
+                body.place(widgetChoice("${design.title} · ${index + 1}", appearance, design) {
                     selectedId = id
                     draft = null
+                    advancedAppearance = false
                     columns = 2
                     rows = 2
                     navigate(Screen.WidgetSettings)
@@ -765,112 +833,168 @@ class MainActivity : Activity() {
         updates.onResult(request, result)
     }
 
-    private fun renderDetails() = with(ui) {
-        val design = kind.design(this@MainActivity, designId)
-        val appearance = Appearance(light = !dark, design = design.id)
-        val actual = currentReading(kind)
-        val useSample = actual.count == null && actual.sleep == null
-        val preview = ImageView(this@MainActivity)
-        val size = previewSize
-        updatePreview(preview, appearance, size, if (useSample) sample(kind) else actual)
-        body.place(text("Add ${kind.title} widget", 28, heading = true))
-        body.place(previewStage(preview, appearance, size, useSample), top = 16, height = stageHeight())
-        showPreviewControls(kind, design.id) {
-            designId = it
-            render(preserveScroll = true)
+    private fun renderDetails() = renderWidgetEditor(isNew = true)
+
+    private fun renderWidgetSettings() = renderWidgetEditor(isNew = false)
+
+    private fun widgetChoice(title: String, appearance: Appearance, design: Design, action: () -> Unit) = with(ui) {
+        LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(panel, 16)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            addView(ImageView(this@MainActivity).apply {
+                val actual = currentReading(kind)
+                setImageBitmap(UnlockArt.bitmap(SizeF(70f, 70f), design, if (actual.count == null && actual.sleep == null) sample(kind) else actual, appearance))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(70), dp(70)).apply { marginEnd = dp(12) })
+            addView(actionRow(title, "${if (appearance.light) "Light" else "Dark"} · ${appearance.color.title} · ${appearance.opacity}% opacity", action = action).apply {
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            isFocusable = true
+            contentDescription = "$title, ${if (appearance.light) "Light" else "Dark"}, ${appearance.color.title}, ${appearance.opacity}% opacity. Edit widget"
+            setOnClickListener { action() }
         }
-        footer.place(button("Add to home screen", primary = true) { pin(kind, design, appearance) })
     }
 
-    private fun renderWidgetSettings() = with(ui) {
-        val placed = kind.ids(this@MainActivity).sorted()
-        body.place(text("${kind.title} widget settings", 28, heading = true))
-        if (placed.isEmpty() || (widgetEntry && selectedId !in placed)) {
-            body.place(text("This widget is no longer on your home screen.", 16, muted), top = 12)
-            if (!launcherConfig) body.place(button("Add a widget") { startNewWidget() }, top = 16)
+    private fun renderWidgetEditor(isNew: Boolean) = with(ui) {
+        val ids = kind.ids(this@MainActivity).sorted()
+        body.place(text(if (isNew) "Add widget" else "Edit widget", 28, heading = true))
+        body.place(text(kind.title, 14, muted), top = 6)
+        if (!isNew && selectedId !in ids) {
+            body.place(text("This widget is no longer on your home screen.", 16, muted), top = 20)
+            if (!launcherConfig) body.place(button("Back to widgets") {
+                draft = null
+                if (navigation.parent?.page == Screen.Widgets) leavePage()
+                else {
+                    intent = Intent(this@MainActivity, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+                    navigation.clear()
+                    navigation.push(PageLocation(Screen.Home, kind.name))
+                    navigation.push(PageLocation(Screen.Dashboard, kind.name))
+                    screen = Screen.Widgets
+                    restoredScroll = 0
+                    render()
+                }
+            }, top = 16)
+            footer.place(button(if (launcherConfig) "Cancel" else "Close", primary = true) { leavePage() })
             return@with
         }
-
-        val id = placed.firstOrNull { it == selectedId } ?: placed.first().also {
-            selectedId = it
-            draft = null
-        }
-        val reading = currentReading(kind)
-        val saved = WidgetAppearance.read(this@MainActivity, id).let {
-            it.copy(design = kind.design(this@MainActivity, it.design).id)
-        }
-        val appearance = draft ?: saved
+        val baseline = if (isNew) newWidgetBase ?: Appearance(light = !dark, design = kind.design(this@MainActivity, "").id).also { newWidgetBase = it }
+            else savedAppearance(selectedId)
+        val appearance = draft ?: baseline
         val preview = ImageView(this@MainActivity)
-        val size = previewSize
-        updatePreview(preview, appearance, size, reading)
-        body.place(previewStage(preview, appearance, size), top = 16, height = stageHeight())
-        showPreviewControls(kind, appearance.design) { changeDraft(appearance.copy(design = it)) }
-        body.place(equalRow(listOf(
-            button("Dark widget", selected = !appearance.light) { changeDraft(appearance.copy(light = false)) },
-            button("Light widget", selected = appearance.light) { changeDraft(appearance.copy(light = true)) },
-        )), top = 12)
-
-        body.place(actionRow("Background color", appearance.color.title) {
-            val colors = WidgetColor.entries
-            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Background color")
-                .setSingleChoiceItems(colors.map { it.title }.toTypedArray(), appearance.color.ordinal) { dialog, which ->
-                    dialog.dismiss()
-                    changeDraft(appearance.copy(color = colors[which]))
-                })
-        }, top = 10)
-        body.place(actionRow("Layout", if (appearance.minimal) "Minimal" else "Detailed") {
-            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Layout")
-                .setSingleChoiceItems(arrayOf("Detailed", "Minimal"), if (appearance.minimal) 1 else 0) { dialog, which ->
-                    dialog.dismiss()
-                    changeDraft(appearance.copy(minimal = which == 1))
-                })
-        }, top = 8)
-
-        val opacity = text(getString(R.string.widget_opacity_value, appearance.opacity), 14)
-        body.place(opacity, top = 16)
-        val save = button("Save appearance", primary = true) {
-            val updated = WidgetAppearance.save(this@MainActivity, id, draft ?: saved)
-            if (launcherConfig && updated) {
-                setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
-                finish()
-                return@button
+        val sampleNote = text("", 13, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        body.place(previewStage(preview, appearance, previewSize), top = 16, height = stageHeight())
+        body.place(sampleNote, top = 8)
+        updateEditorReading = {
+            val actual = currentReading(kind)
+            val useSample = actual.count == null && actual.sleep == null
+            updatePreview(preview, draft ?: baseline, previewSize, if (useSample) sample(kind) else actual)
+            val note = when {
+                loadingReadings && useSample -> "Sample preview · loading your reading"
+                useSample && readingError -> "Sample preview · your reading is currently unavailable"
+                useSample && kind == WidgetKind.Sleep && Readings.hasUsageAccess(this@MainActivity) -> "Sample preview · your first estimate appears after a night of inactivity"
+                useSample -> "Sample preview · enable tracking in the app for live data"
+                else -> "Live reading · each widget has its own appearance"
             }
-            if (updated) {
-                draft = null
-                leavePage()
-                Toast.makeText(this@MainActivity, "Widget saved", Toast.LENGTH_SHORT).show()
-            } else {
-                draft = null
-                render(preserveScroll = true)
-            }
+            if (sampleNote.text.toString() != note) sampleNote.text = note
         }
-        save.isEnabled = launcherConfig || appearance != saved
-        body.place(SeekBar(this@MainActivity).apply {
-            min = WidgetAppearance.MIN_OPACITY
-            max = WidgetAppearance.MAX_OPACITY
-            progress = appearance.opacity
-            minimumHeight = dp(48)
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
-            contentDescription = "Background opacity"
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val change = (draft ?: saved).copy(opacity = value)
-                    draft = change
-                    opacity.text = getString(R.string.widget_opacity_value, value)
-                    updatePreview(preview, change, size, reading)
-                    save.isEnabled = launcherConfig || change != saved
+        updateEditorReading?.invoke()
+        if (kind != WidgetKind.Sleep) {
+            val choices = if (kind == WidgetKind.Feed) FeedReadings.designs else Catalog.designs(this@MainActivity)
+            val current = kind.design(this@MainActivity, appearance.design)
+            val title = if (kind == WidgetKind.Feed) "Feed source" else "Design"
+            body.place(actionRow(title, current.title) {
+                showPicker(AlertDialog.Builder(this@MainActivity).setTitle(title)
+                    .setSingleChoiceItems(choices.map { it.title }.toTypedArray(), choices.indexOf(current)) { dialog, index ->
+                        dialog.dismiss()
+                        changeDraft(appearance.copy(design = choices[index].id))
+                    }.setNegativeButton("Cancel", null))
+            }, top = 16)
+        }
+        body.place(text("Widget theme", 15, heading = true), top = 18)
+        body.place(equalRow(listOf(
+            button("Dark", selected = !appearance.light) { changeDraft(appearance.copy(light = false)) },
+            button("Light", selected = appearance.light) { changeDraft(appearance.copy(light = true)) },
+        )), top = 10)
+        body.place(button(if (advancedAppearance) "Hide appearance options" else "More appearance options", quiet = true) {
+            advancedAppearance = !advancedAppearance
+            render(preserveScroll = true)
+        }, top = 10)
+        if (advancedAppearance) {
+            body.place(actionRow("Background color", appearance.color.title) {
+                val colors = WidgetColor.entries
+                showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Background color")
+                    .setSingleChoiceItems(colors.map { it.title }.toTypedArray(), appearance.color.ordinal) { dialog, which ->
+                        dialog.dismiss()
+                        changeDraft(appearance.copy(color = colors[which]))
+                    }.setNegativeButton("Cancel", null))
+            }, top = 10)
+            body.place(actionRow("Layout", if (appearance.minimal) "Minimal" else "Detailed") {
+                showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Layout")
+                    .setSingleChoiceItems(arrayOf("Detailed", "Minimal"), if (appearance.minimal) 1 else 0) { dialog, which ->
+                        dialog.dismiss()
+                        changeDraft(appearance.copy(minimal = which == 1))
+                    }.setNegativeButton("Cancel", null))
+            }, top = 8)
+        } else body.place(text("${appearance.color.title} · ${appearance.opacity}% opacity · ${if (appearance.minimal) "Minimal" else "Detailed"}", 13, muted), top = 4)
+
+        val changed = appearance != baseline
+        val save = button(if (isNew) if (pinPending) "Finish on your home screen…" else "Add to home screen"
+            else if (changed || launcherConfig) "Save widget" else "Done", primary = true) {
+            val value = draft ?: baseline
+            if (isNew) pin(kind, kind.design(this@MainActivity, value.design), value)
+            else if (value == baseline && !launcherConfig) leavePage()
+            else {
+                val updated = WidgetAppearance.save(this@MainActivity, selectedId, value)
+                if (updated) {
+                    draft = null
+                    if (launcherConfig) {
+                        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, selectedId))
+                        finish()
+                    } else {
+                        leavePage()
+                        Toast.makeText(this@MainActivity, "Widget saved", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    Toast.makeText(this@MainActivity, "Widget was removed from your home screen", Toast.LENGTH_SHORT).show()
+                    draft = null
+                    render(preserveScroll = true)
                 }
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) = Unit
-            })
-        }, top = 2)
+            }
+        }.apply { isEnabled = !pinPending }
+        if (advancedAppearance) {
+            val opacity = text(getString(R.string.widget_opacity_value, appearance.opacity), 14)
+            body.place(opacity, top = 16)
+            body.place(SeekBar(this@MainActivity).apply {
+                min = WidgetAppearance.MIN_OPACITY
+                max = WidgetAppearance.MAX_OPACITY
+                progress = appearance.opacity
+                minimumHeight = dp(48)
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+                contentDescription = "Background opacity"
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        draft = (draft ?: baseline).copy(opacity = value)
+                        opacity.text = getString(R.string.widget_opacity_value, value)
+                        updateEditorReading?.invoke()
+                        if (!isNew && !launcherConfig) save.text = if (draft != baseline) "Save widget" else "Done"
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                })
+            }, top = 4)
+        }
         footer.place(save)
         if (widgetEntry && !launcherConfig && navigation.parent == null) {
             body.place(button("View ${kind.title} activity", quiet = true) {
                 confirmLeaving {
                     draft = null
+                    intent = Intent(this@MainActivity, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
                     navigation.push(PageLocation(Screen.Home, kind.name))
                     screen = Screen.Dashboard
                     restoredScroll = 0
@@ -878,27 +1002,6 @@ class MainActivity : Activity() {
                 }
             }, top = 16)
         }
-    }
-
-    private fun showPreviewControls(kind: WidgetKind, current: String, select: (String) -> Unit) = with(ui) {
-        if (kind == WidgetKind.Sleep) {
-            body.place(actionRow("Preview size", "$columns × $rows") { chooseSize() }, top = 12)
-            return@with
-        }
-        val choices = if (kind == WidgetKind.Feed) FeedReadings.designs else Catalog.designs(this@MainActivity)
-        val currentDesign = kind.design(this@MainActivity, current)
-        val label = if (kind == WidgetKind.Feed) "Feed" else "Design"
-        body.place(equalRow(listOf(
-            actionRow(label, currentDesign.title) {
-                showPicker(AlertDialog.Builder(this@MainActivity).setTitle(label)
-                    .setSingleChoiceItems(choices.map { it.title }.toTypedArray(), choices.indexOf(currentDesign)) { dialog, index ->
-                        dialog.dismiss()
-                        select(choices[index].id)
-                    }
-                    .setNegativeButton("Cancel", null))
-            },
-            actionRow("Preview size", "$columns × $rows") { chooseSize() },
-        )), top = 12)
     }
 
     private fun chooseSize() = with(ui) {
@@ -917,6 +1020,7 @@ class MainActivity : Activity() {
             }, top = 8)
         }
         showChoices()
+        sizes.place(text("Preview only. Resize the placed widget on your home screen.", 13, muted), top = 12)
         showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Preview size").setView(sizes)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Apply") { _, _ ->
@@ -960,7 +1064,7 @@ class MainActivity : Activity() {
 
     private fun stageHeight(): Int {
         val height = resources.configuration.screenHeightDp
-        return (height * .34f).toInt().coerceIn(128, 268)
+        return (height * .28f).toInt().coerceIn(160, 224)
     }
 
     private fun previewStage(preview: ImageView, appearance: Appearance, size: SizeF, sample: Boolean = false) = with(ui) {
@@ -975,7 +1079,7 @@ class MainActivity : Activity() {
             val clearance = dp(16)
             preview.scaleType = ImageView.ScaleType.FIT_CENTER
             addView(preview, FrameLayout.LayoutParams(-1, -1).apply {
-                setMargins(clearance, clearance, clearance, dp(if (sample) 44 else 16))
+                setMargins(clearance, dp(52), clearance, dp(if (sample) 44 else 16))
             })
             // Enlarge the in-app preview slightly at 1×1 while retaining its real artwork and ratio.
             val limit = dp(if (size.width == 62f && size.height == 62f) 100 else 74) / 62f
@@ -991,6 +1095,11 @@ class MainActivity : Activity() {
                     )
                 }
             }
+            addView(button("Preview size $columns × $rows", quiet = true) { chooseSize() },
+                FrameLayout.LayoutParams(-2, dp(48), Gravity.TOP or Gravity.END).apply {
+                    marginEnd = dp(8)
+                    topMargin = dp(4)
+                })
             if (sample) {
                 addView(text("Sample preview", 12).apply {
                     background = shape(panel, 7, line)
@@ -1075,24 +1184,62 @@ class MainActivity : Activity() {
         timeRow("Usual wake time", schedule.wakeTime) { schedule.copy(wakeTime = it) }
     }
 
+    private fun checkPinResult(): Boolean {
+        val token = pendingPinToken ?: return false
+        val prefs = getSharedPreferences("widget_pin_results", MODE_PRIVATE)
+        val id = prefs.getInt(token, AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return false
+        prefs.edit().remove(token).apply()
+        pendingPinToken = null
+        pinPending = false
+        pinAwaitingReturn = false
+        draft = null
+        newWidgetBase = null
+        if (screen == Screen.Preview) {
+            if (navigation.parent?.page == Screen.Widgets) leavePage()
+            else {
+                navigation.clear()
+                navigation.push(PageLocation(Screen.Home, kind.name))
+                navigation.push(PageLocation(Screen.Dashboard, kind.name))
+                screen = Screen.Widgets
+                restoredScroll = 0
+                render()
+            }
+            Toast.makeText(this, "Widget added", Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
     private fun pin(kind: WidgetKind, design: Design, appearance: Appearance) {
+        if (pinPending) return
         if (manager.isRequestPinAppWidgetSupported) {
+            val token = UUID.randomUUID().toString()
             val extras = Bundle().apply {
                 val actual = currentReading(kind)
                 val preview = if (actual.count == null && actual.sleep == null) sample(kind) else actual
                 putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
-                    previewWidget(this@MainActivity, design, preview, appearance, SizeF(60f, 60f)))
+                    previewWidget(this@MainActivity, design, preview, appearance, previewSize))
             }
             val intent = Intent(this, kind.provider).apply {
                 action = PIN_UNLOCKS_WIDGET
                 data = Uri.fromParts("widgets", UUID.randomUUID().toString(), null)
                 putExtra(EXTRA_DESIGN, design.id)
                 putExtra(EXTRA_LIGHT, appearance.light)
+                putExtra(EXTRA_OPACITY, appearance.opacity)
+                putExtra(EXTRA_COLOR, appearance.color.name)
+                putExtra(EXTRA_MINIMAL, appearance.minimal)
+                putExtra(EXTRA_PIN_TOKEN, token)
             }
             // The launcher fills in the new widget ID.
             val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             val callback = PendingIntent.getBroadcast(this, 0, intent, mutable or PendingIntent.FLAG_ONE_SHOT)
-            if (manager.requestPinAppWidget(kind.component(this), extras, callback)) return
+            if (manager.requestPinAppWidget(kind.component(this), extras, callback)) {
+                pendingPinToken = token
+                pinPending = true
+                pinAwaitingReturn = false
+                render(preserveScroll = true)
+                return
+            }
             callback.cancel()
         }
 

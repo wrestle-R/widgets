@@ -130,6 +130,11 @@ internal const val PIN_UNLOCKS_WIDGET = "com.widgets.gallery.PIN_UNLOCKS_WIDGET"
 internal const val EDIT_WIDGET = "com.widgets.gallery.EDIT_WIDGET"
 internal const val EXTRA_DESIGN = "design"
 internal const val EXTRA_LIGHT = "light"
+internal const val EXTRA_OPACITY = "opacity"
+internal const val EXTRA_COLOR = "color"
+internal const val EXTRA_MINIMAL = "minimal"
+internal const val EXTRA_PIN_TOKEN = "pin_token"
+internal const val WIDGET_PIN_CONFIRMED = "com.widgets.gallery.WIDGET_PIN_CONFIRMED"
 
 class UnlocksWidget : GalleryWidget()
 class SleepWidget : GalleryWidget()
@@ -143,8 +148,16 @@ abstract class GalleryWidget : AppWidgetProvider() {
             val design = kind.design(context, intent.getStringExtra(EXTRA_DESIGN).orEmpty())
             val pending = goAsync()
             if (!WidgetAppearance.save(context, id,
-                    Appearance(light = intent.getBooleanExtra(EXTRA_LIGHT, false), design = design.id)
-                ) { pending.finish() }) pending.finish()
+                    Appearance(light = intent.getBooleanExtra(EXTRA_LIGHT, false), design = design.id,
+                    opacity = intent.getIntExtra(EXTRA_OPACITY, 100).coerceIn(0, 100),
+                    color = WidgetColor.fromId(intent.getStringExtra(EXTRA_COLOR)), minimal = intent.getBooleanExtra(EXTRA_MINIMAL, false))
+                ) {
+                    intent.getStringExtra(EXTRA_PIN_TOKEN)?.let { token ->
+                        context.getSharedPreferences("widget_pin_results", Context.MODE_PRIVATE).edit().putInt(token, id).apply()
+                        context.sendBroadcast(Intent(WIDGET_PIN_CONFIRMED).setPackage(context.packageName))
+                    }
+                    pending.finish()
+                }) pending.finish()
         } else {
             super.onReceive(context, intent)
         }
