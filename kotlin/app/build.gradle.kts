@@ -16,7 +16,12 @@ android {
         versionCode = 10
         versionName = "0.1.3"
     }
-    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all {
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
     buildTypes {
         debug {
             if (providers.gradleProperty("widgetsEmulatorQa").orNull == "true") {
