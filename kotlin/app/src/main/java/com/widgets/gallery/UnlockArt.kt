@@ -110,10 +110,10 @@ internal object UnlockArt {
             lineText(label, inset, height * .77f, labelSize, space, ink)
             if (minimal) return
             val totals = reading.buckets
-            val sum = totals.sum()
+            val sum = totals.filterNotNull().sum()
             var left = inset
             FeedSource.entries.forEach { feed ->
-                val fraction = if (sum == 0) 1f / FeedSource.entries.size else totals.getOrElse(feed.ordinal) { 0 }.toFloat() / sum
+                val fraction = if (sum == 0) 1f / FeedSource.entries.size else (totals.getOrNull(feed.ordinal) ?: 0).toFloat() / sum
                 val end = left + fraction * space
                 if (end - left > 1) {
                     val color = if (source == null || source == feed) feed.ink else tint(accent, 55)
@@ -145,14 +145,22 @@ internal object UnlockArt {
             lineText(if (wide || body >= 88f) "Sleep estimate" else "Sleep", inset, height * .26f, labelSize,
                 if (wide) available else available - mark, accent)
             number(inset, center, body * .29f, available)
-            val interval = reading.sleep?.interval
-            val label = when {
-                interval != null && (wide || body >= 88f) -> interval
-                interval != null -> "Estimated"
-                reading.label == "Enable Usage Access" -> "Set up"
-                else -> reading.label
+            val periods = reading.sleep?.periods.orEmpty()
+            if (periods.size > 1 && (wide || body >= 88f)) {
+                periods.take(3).forEachIndexed { index, period ->
+                    val baseline = height * .70f + index * labelSize * 1.2f
+                    if (baseline <= height - 3f) lineText(period.interval, inset, baseline, labelSize * .88f, available, quiet)
+                }
+            } else {
+                val label = when {
+                    periods.isNotEmpty() && (wide || body >= 88f) -> periods.first().interval
+                    periods.size > 1 -> "${periods.size} sleep periods"
+                    periods.isNotEmpty() -> "Estimated"
+                    reading.label == "Enable Usage Access" -> "Set up"
+                    else -> reading.label
+                }
+                lineText(label, inset, height * .84f, labelSize * .88f, available, quiet)
             }
-            lineText(label, inset, height * .84f, labelSize * .88f, available, quiet)
         }
 
         private fun compact() {
@@ -176,9 +184,9 @@ internal object UnlockArt {
                     lineText(shortLabel, centerX, top + artHeight * .88f, labelSize, textWidth, quiet, center = true)
                 }
                 "signal" -> {
-                    number(inset, top + artHeight * .31f, body * .47f, textWidth)
-                    lineText(shortLabel, inset, top + artHeight * .62f, labelSize, textWidth, quiet)
-                    chart(inset, width - inset, top + artHeight * .73f, top + artHeight * .87f)
+                    number(inset, top + artHeight * .27f, body * .44f, textWidth)
+                    lineText(shortLabel, inset, top + artHeight * .51f, labelSize, textWidth, quiet)
+                    chart(inset, width - inset, top + artHeight * .61f, top + artHeight * .95f)
                 }
                 "ticket" -> {
                     round(0f, 0f, maxOf(2f, body * .045f), height, 1f, accent)
@@ -263,7 +271,7 @@ internal object UnlockArt {
             val plotRight = width - inset
             val plotLeft = if (wide) width * .51f else inset
             val plotBottom = height - inset - if (wide) 0f else 6f
-            val plotTop = if (wide) inset else height * if (tall) .58f else .69f
+            val plotTop = if (wide) inset else height * if (tall) .58f else .61f
             val numberX = inset
             val labelSize = 10f
             val labelGap = 4f
@@ -305,13 +313,26 @@ internal object UnlockArt {
 
         private fun chart(left: Float, right: Float, top: Float, bottom: Float) {
             if (reading.buckets.isEmpty()) return
-            val peak = maxOf(1, reading.buckets.maxOrNull() ?: 1)
-            val bar = (right - left) / reading.buckets.size
+            val peak = maxOf(1, reading.buckets.filterNotNull().maxOrNull() ?: 1)
+            val slot = (right - left) / reading.buckets.size
+            val labelSize = min(7f, slot * .9f)
+            val floor = bottom - labelSize - 3f
+            val chartHeight = (floor - top).coerceAtLeast(0f)
+            val today = java.time.LocalDate.now()
             reading.buckets.forEachIndexed { i, count ->
-                val x = left + i * bar
-                val barHeight = maxOf(1.25f, (bottom - top) * count / peak)
-                round(x, bottom - barHeight, x + bar * .68f, bottom, 1.5f,
-                    if (count == 0) tint(accent, 70) else accent)
+                val x = left + i * slot
+                val color = if (i == reading.buckets.lastIndex) ink else tint(accent, 150)
+                when {
+                    count == null -> lineText("–", x + slot * .34f, floor, labelSize, slot, tint(accent, 110), center = true)
+                    count == 0 -> circle(x + slot * .34f, floor, .8f, color)
+                    else -> {
+                        val barHeight = chartHeight * (chartFraction(count, peak) ?: 0f)
+                        round(x, floor - barHeight, x + slot * .68f, floor, min(1.5f, barHeight / 2), color)
+                    }
+                }
+                val day = today.minusDays((reading.buckets.lastIndex - i).toLong())
+                lineText(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault()),
+                    x + slot * .34f, bottom, labelSize, slot, color, center = true)
             }
         }
 

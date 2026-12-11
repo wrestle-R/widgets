@@ -54,16 +54,17 @@ internal object Catalog {
 }
 
 internal data class Reading(
-    val count: Int?, val buckets: List<Int>, val label: String,
+    val count: Int?, val buckets: List<Int?>, val label: String,
+    val dailyUnlocks: Map<LocalDate, Int> = emptyMap(),
     val sleep: SleepEstimate? = null, val isSleep: Boolean = false, val isFeed: Boolean = false,
 ) {
     val value: String get() = sleep?.duration ?: count?.toString() ?: "—"
     val accessibilityLabel: String
         get() = if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
-            ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today"
+            ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today. Past seven days, oldest first: ${buckets.joinToString { it?.toString() ?: "no data" }}"
 
     companion object {
-        val sample = Reading(85, listOf(0, 2, 16, 21, 19, 14, 9, 4), "Unlocks today")
+        val sample = Reading(85, listOf(62, 94, 71, 103, 58, 76, 85), "Unlocks today")
     }
 }
 
@@ -79,24 +80,30 @@ internal object Readings {
         day: LocalDate = LocalDate.now(),
         now: Instant = Instant.now(),
         zone: ZoneId = ZoneId.systemDefault(),
+        historyDays: Int = 1,
     ): Reading {
         if (!hasUsageAccess(context)) return Reading(null, emptyList(), "Enable Usage Access")
-        val midnight = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val start = day.minusDays((historyDays.coerceIn(1, 7) - 1).toLong()).atStartOfDay(zone).toInstant().toEpochMilli()
         val end = minOf(now.toEpochMilli(), day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
-        val events = usageEvents(context, midnight, end, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
+        val events = usageEvents(context, start, end, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
             ?: return Reading(null, emptyList(), "Unlock count unavailable")
-
-        val buckets = IntArray(8)
-        val event = UsageEvents.Event()
-        val keyguard = UnlockTransitions()
-        while (events.getNextEvent(event)) {
-            if (event.eventType == UsageEvents.Event.KEYGUARD_SHOWN) keyguard.locked()
-            if (event.eventType == UsageEvents.Event.KEYGUARD_HIDDEN && keyguard.unlocked()) {
-                val hour = Instant.ofEpochMilli(event.timeStamp).atZone(zone).hour
-                buckets[hour / 3]++
+        val samples = sequence {
+            val event = UsageEvents.Event()
+            while (events.getNextEvent(event)) {
+                when (event.eventType) {
+                    UsageEvents.Event.KEYGUARD_SHOWN -> yield(UnlockEvent(event.timeStamp, true))
+                    UsageEvents.Event.KEYGUARD_HIDDEN -> yield(UnlockEvent(event.timeStamp, false))
+                }
             }
         }
-        return Reading(buckets.sum(), buckets.toList(), "Unlocks today")
+        val totals = DailyHistory.unlockTotals(context).toMutableMap()
+        for ((date, total) in dailyUnlockTotals(samples, zone)) {
+            // Retained OS events may cover only part of the oldest available day.
+            totals[date] = maxOf(total, totals[date] ?: 0)
+        }
+        val count = totals[day] ?: 0
+        totals[day] = count
+        return Reading(count, weeklyUnlocks(day, totals, count), "Unlocks today", dailyUnlocks = totals)
     }
 }
 

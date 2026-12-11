@@ -43,6 +43,70 @@ class SleepEstimateTest {
         assertEquals(SleepEstimate(lateOff.time, lateWake.time), estimateSleep(events, day, lateSchedule, zone, now))
     }
 
+    @Test fun briefNighttimePhoneUseKeepsBothSleepPeriods() {
+        val nightWake = event("2026-11-25T04:30:00Z", SleepSignal.Unlocked)
+        val backToSleep = event("2026-11-25T04:40:00Z", SleepSignal.ScreenOff)
+        val result = estimate(sequenceOf(usePhone, screenOff, nightWake, backToSleep, wake))
+        assertEquals("7h 35m", result?.duration)
+    }
+
+    @Test fun wakeBeforeTheMorningWindowDoesNotDiscardTheFirstPeriod() {
+        val nightWake = event("2026-11-25T02:00:00Z", SleepSignal.Unlocked)
+        val backToSleep = event("2026-11-25T02:10:00Z", SleepSignal.ScreenOff)
+        assertEquals("7h 35m", estimate(sequenceOf(usePhone, screenOff, nightWake, backToSleep, wake))?.duration)
+    }
+
+    @Test fun periodsExcludeAwakeTimeAndSurviveHistoryStorage() {
+        val nightWake = event("2026-11-25T04:30:00Z", SleepSignal.Unlocked)
+        val backToSleep = event("2026-11-25T04:40:00Z", SleepSignal.ScreenOff)
+        val result = estimate(sequenceOf(usePhone, screenOff, nightWake, backToSleep, wake))!!
+        assertEquals(listOf(SleepPeriod(screenOff.time, nightWake.time), SleepPeriod(backToSleep.time, wake.time)), result.periods)
+        assertEquals(455, result.minutes)
+        assertEquals(10, result.awakeMinutes)
+        assertEquals(result, decodeSleepPeriods(encodeSleepPeriods(result)))
+    }
+
+    @Test fun aShortSecondPeriodStillCountsAsSleep() {
+        val nightWake = event("2026-11-25T06:00:00Z", SleepSignal.Unlocked)
+        val backToSleep = event("2026-11-25T06:15:00Z", SleepSignal.ScreenOff)
+        val result = estimate(sequenceOf(usePhone, screenOff, nightWake, backToSleep, wake))!!
+        assertEquals(2, result.periods.size)
+        assertEquals("7h 30m", result.duration)
+    }
+
+    @Test fun repeatedBriefWakeUpsKeepEverySleepPeriod() {
+        val events = sequenceOf(usePhone, screenOff,
+            event("2026-11-25T02:00:00Z", SleepSignal.Unlocked),
+            event("2026-11-25T02:10:00Z", SleepSignal.ScreenOff),
+            event("2026-11-25T04:30:00Z", SleepSignal.Unlocked),
+            event("2026-11-25T04:35:00Z", SleepSignal.ScreenOff), wake)
+        val result = estimate(events)!!
+        assertEquals(3, result.periods.size)
+        assertEquals("7h 30m", result.duration)
+    }
+
+    @Test fun longAwakeGapDoesNotCombineSeparateNightsOrNaps() {
+        val events = sequenceOf(usePhone, screenOff,
+            event("2026-11-25T03:00:00Z", SleepSignal.Unlocked),
+            event("2026-11-25T05:00:00Z", SleepSignal.ScreenOff), wake)
+        assertNull(estimate(events))
+    }
+
+    @Test fun restartDoesNotJoinSleepAcrossMissingPhoneHistory() {
+        val events = sequenceOf(usePhone, screenOff,
+            event("2026-11-25T02:00:00Z", SleepSignal.Unlocked),
+            event("2026-11-25T02:10:00Z", SleepSignal.ScreenOff),
+            event("2026-11-25T03:00:00Z", SleepSignal.Restart), wake)
+        assertNull(estimate(events))
+    }
+
+    @Test fun corruptOrOverlappingSavedPeriodsAreIgnored() {
+        assertNull(decodeSleepPeriods(null))
+        assertNull(decodeSleepPeriods("bad history"))
+        assertNull(decodeSleepPeriods("10:20,15:30"))
+        assertNull(decodeSleepPeriods("20:10"))
+    }
+
     private fun estimate(events: Sequence<SleepEvent>, now: String = "2026-11-25T08:00:00Z") =
         estimateSleep(events, day, schedule, zone, Instant.parse(now).toEpochMilli())
 

@@ -27,10 +27,8 @@ internal class GalleryStyle(private val activity: Activity) {
     val accent = if (dark) 0xffe4e4eb.toInt() else 0xff303039.toInt()
     private val onAccent = if (dark) 0xff19191f.toInt() else 0xfffafafa.toInt()
     private val selectedFill = if (dark) 0xff2a2a31.toInt() else 0xffe1e1e7.toInt()
-    private val displayTypeface by lazy {
-        Typeface.Builder(activity.resources.assets, "fonts/space_grotesk.ttf")
-            .setFontVariationSettings("'wght' 600").build()
-    }
+    private val displayTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
     fun text(value: String, size: Int, color: Int = textColor, heading: Boolean = false) =
         TextView(activity).apply {
@@ -38,9 +36,11 @@ internal class GalleryStyle(private val activity: Activity) {
             textSize = size.toFloat()
             setTextColor(color)
             includeFontPadding = false
+            typeface = displayTypeface
+            setLineSpacing(dp(3).toFloat(), 1f)
             if (heading) {
-                typeface = displayTypeface
-                letterSpacing = -.035f
+                typeface = mediumTypeface
+                letterSpacing = -.015f
                 isAccessibilityHeading = true
             }
         }
@@ -86,7 +86,7 @@ internal class GalleryStyle(private val activity: Activity) {
             )
         }
         background = StateListDrawable().apply {
-            addState(disabledState, shape(panel, 13, line))
+            addState(disabledState, shape(if (quiet) Color.TRANSPARENT else panel, 13, if (quiet) null else line))
             addState(selectedState, surface(active = true))
             addState(intArrayOf(), surface(active = false))
         }
@@ -100,6 +100,10 @@ internal class GalleryStyle(private val activity: Activity) {
         }
         label.setCompoundDrawablesRelative(icon, null, null, null)
         label.compoundDrawablePadding = dp(8)
+        if (tint != null) label.compoundDrawableTintList = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf((tint and 0x00ffffff) or 0x55000000, tint),
+        )
     }
 
     fun actionRow(title: String, subtitle: String, icon: Int? = null, action: () -> Unit) = LinearLayout(activity).apply {
@@ -108,7 +112,7 @@ internal class GalleryStyle(private val activity: Activity) {
         minimumHeight = dp(if (featured) 80 else 60)
         val horizontal = dp(if (featured) 14 else 12)
         setPadding(horizontal, dp(10), horizontal, dp(10))
-        background = RippleDrawable(ColorStateList.valueOf(0x28696969), shape(panel, if (featured) 19 else 13), null)
+        background = RippleDrawable(ColorStateList.valueOf(0x28696969), shape(panel, if (featured) 20 else 12), null)
         isFocusable = true
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
@@ -130,13 +134,11 @@ internal class GalleryStyle(private val activity: Activity) {
         addView(column().apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             if (featured) {
-                place(text(title, 20, heading = true))
+                place(text(title, 18, heading = true))
                 place(text(subtitle, 14, muted), top = 3)
             } else {
-                place(text(title, 12, muted))
-                place(text(subtitle, 15).apply {
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                }, top = 3)
+                place(text(title, 15).apply { typeface = mediumTypeface })
+                place(text(subtitle, 13, muted), top = 4)
             }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(ImageView(activity).apply {
@@ -144,6 +146,39 @@ internal class GalleryStyle(private val activity: Activity) {
             setColorFilter(muted)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(5) })
+        setOnClickListener { action() }
+    }
+
+    fun metricRow(title: String, value: String, subtitle: String, icon: Int, action: () -> Unit) = column().apply {
+        background = RippleDrawable(ColorStateList.valueOf(0x28696969), shape(panel, 20), null)
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        isFocusable = true
+        isClickable = true
+        contentDescription = "$title, $value, $subtitle. Open details"
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+        addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(text(title, 15).apply { decorate(this, icon, 18, muted) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageView(activity).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                setColorFilter(muted)
+            }, LinearLayout.LayoutParams(dp(18), dp(18)))
+        })
+        place(text(value, 32, heading = true).apply {
+            fontFeatureSettings = "tnum"
+            isAccessibilityHeading = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, top = 12)
+        place(text(subtitle, 13, muted).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, top = 6)
         setOnClickListener { action() }
     }
 

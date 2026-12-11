@@ -6,8 +6,8 @@ import designs from "../../shared/widgets.json";
 
 type Design = (typeof designs)[number];
 const icons = {classic: LockKeyholeOpen, signal: Activity, orbit: Circle, ticket: Ticket, terminal: Terminal};
-const sampleBuckets = [0, 2, 16, 21, 19, 14, 9, 4];
-const sampleCount = sampleBuckets.reduce((sum, count) => sum + count, 0);
+const sampleBuckets = [62, 94, 71, 103, 58, 76, 85];
+const sampleCount = sampleBuckets[sampleBuckets.length - 1];
 
 export function UnlockTile({ design, light = false, opacity = 100, width = 2, height = 2 }: {
   design: Design; light?: boolean; opacity?: number; width?: number; height?: number;
@@ -21,7 +21,7 @@ export function UnlockTile({ design, light = false, opacity = 100, width = 2, he
     {design.id === "orbit" && <i className="orbit-ring" aria-hidden="true"/>}
     <div className="tile-reading" aria-hidden="true"><strong>{sampleCount}</strong><small>Unlocks today</small></div>
     {design.id === "signal" && <div className="signal-bars" aria-hidden="true">
-      {sampleBuckets.map((value, index) => <i key={index} style={{height:`${Math.max(6, value / 21 * 100)}%`}} />)}
+      {sampleBuckets.map((value, index) => <i key={index} style={{height:`${value / Math.max(...sampleBuckets) * 100}%`}} />)}
     </div>}
   </div>;
 }

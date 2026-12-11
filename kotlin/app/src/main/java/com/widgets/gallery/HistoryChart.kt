@@ -3,8 +3,14 @@ package com.widgets.gallery
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
+import android.util.TypedValue
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 
 internal class HistoryChart(
     context: Context,
@@ -14,33 +20,76 @@ internal class HistoryChart(
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var values = emptyList<Int?>()
+    private var dates = emptyList<LocalDate>()
     private var selected = 0
     private var peak = 1
+    private val pixel get() = resources.displayMetrics.density
+    private val left get() = 38 * pixel
+    private val right get() = width - 8 * pixel
+    var formatAxis: (Float) -> String = { value ->
+        if (value % 1f == 0f) value.toInt().toString() else String.format(Locale.getDefault(), "%.1f", value)
+    }
     var onDaySelected: ((Int) -> Unit)? = null
 
-    fun show(values: List<Int?>, selected: Int) {
+    fun show(values: List<Int?>, dates: List<LocalDate>, selected: Int) {
         this.values = values
+        this.dates = dates
         this.selected = selected
         peak = (values.filterNotNull().maxOrNull() ?: 0).coerceAtLeast(1)
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (values.isEmpty()) return
-        val slot = width.toFloat() / values.size
-        val bar = minOf(slot * .72f, 22 * resources.displayMetrics.density)
-        val floor = height * .94f
-        val chartHeight = height * .78f
-        val pixel = resources.displayMetrics.density
+        if (values.isEmpty() || right <= left) return
+        val slot = (right - left) / values.size
+        val bar = minOf(slot * .55f, 22 * pixel)
+        val top = 16 * pixel
+        val floor = height - 30 * pixel
+        val chartHeight = (floor - top).coerceAtLeast(0f)
+        paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics)
+        paint.strokeWidth = pixel
+        for (fraction in listOf(0f, .5f, 1f)) {
+            val y = floor - chartHeight * fraction
+            paint.color = selection
+            canvas.drawLine(left, y, right, y, paint)
+            paint.color = muted
+            paint.textAlign = Paint.Align.RIGHT
+            val tick = peak * fraction
+            val label = formatAxis(tick)
+            canvas.drawText(label, left - 8 * pixel, y + 3 * pixel, paint)
+        }
         paint.color = selection
-        canvas.drawRect(slot * selected, 0f, slot * (selected + 1), height.toFloat(), paint)
+        canvas.drawRoundRect(left + slot * selected, top - 6 * pixel,
+            left + slot * (selected + 1), floor + 5 * pixel, 4 * pixel, 4 * pixel, paint)
         values.forEachIndexed { index, value ->
-            if (value == null) return@forEachIndexed
-            val x = slot * (index + .5f)
-            val barHeight = (chartHeight * value / peak).coerceAtLeast(2 * pixel)
+            val x = left + slot * (index + .5f)
             paint.color = if (index == selected) ink else muted
-            val radius = minOf(bar / 2, 3 * pixel)
-            canvas.drawRoundRect(x - bar / 2, floor - barHeight, x + bar / 2, floor, radius, radius, paint)
+            when {
+                value == null -> {
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText("–", x, floor - 5 * pixel, paint)
+                }
+                value == 0 -> canvas.drawCircle(x, floor, minOf(2 * pixel, slot * .2f), paint)
+                else -> {
+                    val barHeight = chartHeight * (chartFraction(value, peak) ?: 0f)
+                    val radius = minOf(bar / 2, 3 * pixel, barHeight / 2)
+                    canvas.drawRoundRect(x - bar / 2, floor - barHeight, x + bar / 2, floor, radius, radius, paint)
+                }
+            }
+            val date = dates.getOrNull(index) ?: return@forEachIndexed
+            if (values.size <= 7 || index == 0 || index == values.lastIndex || index == values.size / 2) {
+                val label = if (values.size <= 7) date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                    else date.format(DateTimeFormatter.ofPattern("d MMM"))
+                paint.color = if (index == selected) ink else muted
+                paint.textAlign = when {
+                    values.size <= 7 -> Paint.Align.CENTER
+                    index == 0 -> Paint.Align.LEFT
+                    index == values.lastIndex -> Paint.Align.RIGHT
+                    else -> Paint.Align.CENTER
+                }
+                canvas.drawText(label, x, height - 8 * pixel, paint)
+            }
         }
     }
 
@@ -48,8 +97,8 @@ internal class HistoryChart(
         MotionEvent.ACTION_DOWN -> true
         MotionEvent.ACTION_UP -> {
             performClick()
-            if (width > 0 && values.isNotEmpty()) {
-                onDaySelected?.invoke((event.x / width * values.size).toInt().coerceIn(values.indices))
+            if (right > left && values.isNotEmpty()) {
+                onDaySelected?.invoke(((event.x - left) / (right - left) * values.size).toInt().coerceIn(values.indices))
             }
             true
         }
