@@ -1,9 +1,11 @@
 package com.widgets.gallery
 
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
@@ -51,6 +53,10 @@ class CompactActivityTest {
     }
 
     @Test fun missingAccessLeadsFromTheLogDirectlyToAndroidSettings() {
+        val context = RuntimeEnvironment.getApplication()
+        shadowOf(context.getSystemService(AppOpsManager::class.java)).setMode(
+            AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName, AppOpsManager.MODE_IGNORED
+        )
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             refresh(activity)
@@ -113,7 +119,8 @@ class CompactActivityTest {
             click(activity, "Back to widgets")
             assertNotNull(find(activity, "Add widget"))
             click(activity, "Back to App Unlocks")
-            assertNotNull(find(activity, "Open Usage Access"))
+            assertNotNull(find(activity, "Tracking options"))
+            assertNotNull(find(activity, "Back to Today"))
         }
     }
 
