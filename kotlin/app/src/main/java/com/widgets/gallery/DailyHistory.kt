@@ -72,3 +72,7 @@ internal fun trimHistoryKeys(keys: Set<String>, today: LocalDate, vararg prefixe
         prefixes.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) < oldest }
     }
 }
+
+// Only reuse actual saved intervals from the latest two wake dates; never invent times from a total.
+internal fun recentSavedSleep(days: List<HistoryDay>, today: LocalDate): HistoryDay? =
+    days.lastOrNull { it.date in today.minusDays(1)..today && it.sleep != null }

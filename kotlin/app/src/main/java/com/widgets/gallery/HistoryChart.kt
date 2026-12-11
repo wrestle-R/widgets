@@ -6,6 +6,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
 import android.util.TypedValue
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -24,11 +26,14 @@ internal class HistoryChart(
     private var selected = 0
     private var peak = 1
     private val pixel get() = resources.displayMetrics.density
-    private val left get() = 38 * pixel
+    private val left get() = maxOf(38 * pixel, TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics) * 4.5f)
     private val right get() = width - 8 * pixel
     var formatAxis: (Float) -> String = { value ->
         if (value % 1f == 0f) value.toInt().toString() else String.format(Locale.getDefault(), "%.1f", value)
     }
+    private var downX = 0f
+    private var downY = 0f
+    private var scrubbing = false
     var onDaySelected: ((Int) -> Unit)? = null
 
     fun show(values: List<Int?>, dates: List<LocalDate>, selected: Int) {
@@ -68,9 +73,9 @@ internal class HistoryChart(
             when {
                 value == null -> {
                     paint.textAlign = Paint.Align.CENTER
-                    canvas.drawText("–", x, floor - 5 * pixel, paint)
+                    if (slot >= paint.measureText("–") + pixel) canvas.drawText("–", x, floor - 5 * pixel, paint)
                 }
-                value == 0 -> canvas.drawCircle(x, floor, minOf(2 * pixel, slot * .2f), paint)
+                value == 0 -> canvas.drawCircle(x, floor, minOf(2 * pixel, maxOf(pixel, slot * .2f)), paint)
                 else -> {
                     val barHeight = chartHeight * (chartFraction(value, peak) ?: 0f)
                     val radius = minOf(bar / 2, 3 * pixel, barHeight / 2)
@@ -79,7 +84,7 @@ internal class HistoryChart(
             }
             val date = dates.getOrNull(index) ?: return@forEachIndexed
             if (values.size <= 7 || index == 0 || index == values.lastIndex || index == values.size / 2) {
-                val label = if (values.size <= 7) date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                val label = if (values.size <= 7) date.dayOfWeek.getDisplayName(if (slot < paint.measureText("Wed") + 4 * pixel) TextStyle.NARROW else TextStyle.SHORT, Locale.getDefault())
                     else date.format(DateTimeFormatter.ofPattern("d MMM"))
                 paint.color = if (index == selected) ink else muted
                 paint.textAlign = when {
@@ -93,13 +98,34 @@ internal class HistoryChart(
         }
     }
 
+    private fun selectAt(x: Float) {
+        if (right > left && values.isNotEmpty()) onDaySelected?.invoke(((x - left) / (right - left) * values.size).toInt().coerceIn(values.indices))
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean = when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> true
+        MotionEvent.ACTION_DOWN -> {
+            downX = event.x
+            downY = event.y
+            scrubbing = false
+            true
+        }
+        MotionEvent.ACTION_MOVE -> {
+            if (!scrubbing && abs(event.x - downX) > ViewConfiguration.get(context).scaledTouchSlop && abs(event.x - downX) > abs(event.y - downY)) {
+                scrubbing = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            if (scrubbing) selectAt(event.x)
+            true
+        }
         MotionEvent.ACTION_UP -> {
             performClick()
-            if (right > left && values.isNotEmpty()) {
-                onDaySelected?.invoke(((event.x - left) / (right - left) * values.size).toInt().coerceIn(values.indices))
-            }
+            selectAt(event.x)
+            parent?.requestDisallowInterceptTouchEvent(false)
+            true
+        }
+        MotionEvent.ACTION_CANCEL -> {
+            scrubbing = false
+            parent?.requestDisallowInterceptTouchEvent(false)
             true
         }
         else -> super.onTouchEvent(event)

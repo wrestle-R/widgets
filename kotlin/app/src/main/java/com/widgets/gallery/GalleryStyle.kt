@@ -30,6 +30,23 @@ internal class GalleryStyle(private val activity: Activity) {
     private val displayTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
     private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
+    private val identities = mutableMapOf<String, Int>()
+    fun identify(view: View, key: String) {
+        view.id = identities.getOrPut(key) { View.generateViewId() }
+    }
+
+    fun buttonSemantics(view: View, description: String) {
+        view.isFocusable = true
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        view.contentDescription = description
+        view.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+    }
+
     fun text(value: String, size: Int, color: Int = textColor, heading: Boolean = false) =
         TextView(activity).apply {
             text = value
@@ -53,6 +70,7 @@ internal class GalleryStyle(private val activity: Activity) {
         action: () -> Unit,
     ) = Button(activity).apply {
         text = label
+        identify(this, "button:$label")
         textSize = 14f
         isAllCaps = false
         minHeight = dp(48)
@@ -107,6 +125,7 @@ internal class GalleryStyle(private val activity: Activity) {
     }
 
     fun actionRow(title: String, subtitle: String, icon: Int? = null, action: () -> Unit) = LinearLayout(activity).apply {
+        identify(this, "action:$title")
         val featured = icon != null
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(if (featured) 80 else 60)
@@ -150,6 +169,7 @@ internal class GalleryStyle(private val activity: Activity) {
     }
 
     fun metricRow(title: String, value: String, subtitle: String, icon: Int, action: () -> Unit) = column().apply {
+        identify(this, "metric:$title")
         background = RippleDrawable(ColorStateList.valueOf(0x28696969), shape(panel, 20), null)
         setPadding(dp(18), dp(18), dp(18), dp(18))
         isFocusable = true

@@ -36,4 +36,16 @@ class DailyHistoryTest {
         assertEquals(setOf("sleep.2026-09-03", "unlocks.2026-09-03"),
             trimHistoryKeys(keys, today, "sleep.", "unlocks.").toSet())
     }
+    @Test fun onlyReusesRecentSleepWithGenuineSavedPeriods() {
+        val estimate = SleepEstimate(1_000, 2_000)
+        val rows = listOf(
+            HistoryDay(today.minusDays(2), 480, null, null, estimate),
+            HistoryDay(today.minusDays(1), 455, null, null, estimate),
+            HistoryDay(today, 500, null, null),
+        )
+        assertEquals(today.minusDays(1), recentSavedSleep(rows, today)?.date)
+        assertEquals(estimate, recentSavedSleep(rows, today)?.sleep)
+        org.junit.Assert.assertNull(recentSavedSleep(rows.take(1), today))
+        org.junit.Assert.assertNull(recentSavedSleep(rows.takeLast(1), today))
+    }
 }
