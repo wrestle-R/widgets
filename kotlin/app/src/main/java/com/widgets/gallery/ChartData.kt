@@ -9,6 +9,9 @@ internal fun weeklyUnlocks(day: LocalDate, recorded: Map<LocalDate, Int>, curren
 internal fun chartFraction(value: Int?, peak: Int): Float? =
     value?.coerceAtLeast(0)?.toFloat()?.div(peak.coerceAtLeast(1))
 
+internal fun chartTicks(peak: Int): List<Int> =
+    if (peak <= 1) listOf(0, 1) else listOf(0, peak / 2, peak)
+
 internal data class UnlockEvent(val time: Long, val locked: Boolean)
 
 internal fun dailyUnlockTotals(events: Sequence<UnlockEvent>, zone: java.time.ZoneId): Map<LocalDate, Int> {

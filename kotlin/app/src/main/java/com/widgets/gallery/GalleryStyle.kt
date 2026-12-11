@@ -12,6 +12,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -27,8 +28,10 @@ internal class GalleryStyle(private val activity: Activity) {
     val accent = if (dark) 0xffe4e4eb.toInt() else 0xff303039.toInt()
     private val onAccent = if (dark) 0xff19191f.toInt() else 0xfffafafa.toInt()
     private val selectedFill = if (dark) 0xff2a2a31.toInt() else 0xffe1e1e7.toInt()
-    private val displayTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val inter = activity.resources.getFont(R.font.inter)
+    private val displayTypeface = Typeface.create(inter, 400, false)
+    private val mediumTypeface = Typeface.create(inter, 550, false)
+    private val headingTypeface = Typeface.create(inter, 650, false)
 
     private val identities = mutableMapOf<String, Int>()
     fun identify(view: View, key: String) {
@@ -54,10 +57,10 @@ internal class GalleryStyle(private val activity: Activity) {
             setTextColor(color)
             includeFontPadding = false
             typeface = displayTypeface
-            setLineSpacing(dp(3).toFloat(), 1f)
+            setLineSpacing(0f, 1.15f)
             if (heading) {
-                typeface = mediumTypeface
-                letterSpacing = -.015f
+                typeface = headingTypeface
+                if (size >= 22) letterSpacing = -.035f
                 isAccessibilityHeading = true
             }
         }
@@ -77,7 +80,7 @@ internal class GalleryStyle(private val activity: Activity) {
         stateListAnimator = null
         setPadding(dp(10), dp(9), dp(10), dp(9))
         gravity = Gravity.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = mediumTypeface
         isSelected = selected
         val disabledState = intArrayOf(-android.R.attr.state_enabled)
         val selectedState = intArrayOf(android.R.attr.state_selected)
@@ -111,95 +114,87 @@ internal class GalleryStyle(private val activity: Activity) {
         setOnClickListener { action() }
     }
 
-    fun decorate(label: TextView, resource: Int, size: Int, tint: Int? = null) {
-        val icon = activity.getDrawable(resource)?.mutate()?.apply {
-            setBounds(0, 0, dp(size), dp(size))
-            tint?.let(::setTint)
-        }
-        label.setCompoundDrawablesRelative(icon, null, null, null)
-        label.compoundDrawablePadding = dp(8)
-        if (tint != null) label.compoundDrawableTintList = ColorStateList(
+    fun iconButton(resource: Int, label: String, action: () -> Unit) = ImageButton(activity).apply {
+        identify(this, "icon:$label")
+        contentDescription = label
+        minimumWidth = dp(48)
+        minimumHeight = dp(48)
+        setImageResource(resource)
+        imageTintList = ColorStateList(
             arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf((tint and 0x00ffffff) or 0x55000000, tint),
+            intArrayOf((accent and 0x00ffffff) or 0x66000000, accent),
         )
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(13), dp(13), dp(13), dp(13))
+        background = RippleDrawable(ColorStateList.valueOf(0x28696969), null, shape(Color.WHITE, 12))
+        setOnClickListener { action() }
     }
 
-    fun actionRow(title: String, subtitle: String, icon: Int? = null, action: () -> Unit) = LinearLayout(activity).apply {
-        identify(this, "action:$title")
-        val featured = icon != null
+    fun actionRow(title: String, subtitle: String? = null, action: () -> Unit) =
+        listRow(title, subtitle, action = action)
+
+    fun listRow(
+        title: String,
+        subtitle: String? = null,
+        value: String? = null,
+        icon: Int? = null,
+        thumbnail: View? = null,
+        action: (() -> Unit)? = null,
+    ) = LinearLayout(activity).apply {
+        identify(this, "row:$title")
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dp(if (featured) 80 else 60)
-        val horizontal = dp(if (featured) 14 else 12)
-        setPadding(horizontal, dp(10), horizontal, dp(10))
-        background = RippleDrawable(ColorStateList.valueOf(0x28696969), shape(panel, if (featured) 20 else 12), null)
-        isFocusable = true
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
-            }
-        }
-        contentDescription = "$title, $subtitle"
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        if (icon != null) {
+        minimumHeight = dp(if (icon == null) 48 else 58)
+        setPadding(0, dp(8), 0, dp(8))
+        if (thumbnail != null) {
+            addView(thumbnail, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) })
+        } else if (icon != null) {
             addView(ImageView(activity).apply {
                 setImageResource(icon)
                 setColorFilter(accent)
-                background = shape(selectedFill, 14)
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) })
+                background = shape(panel, 11)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+            }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) })
         }
-        addView(column().apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            if (featured) {
-                place(text(title, 18, heading = true))
-                place(text(subtitle, 14, muted), top = 3)
-            } else {
-                place(text(title, 15).apply { typeface = mediumTypeface })
-                place(text(subtitle, 13, muted), top = 4)
-            }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(ImageView(activity).apply {
-            setImageResource(R.drawable.ic_chevron_right)
-            setColorFilter(muted)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(5) })
-        setOnClickListener { action() }
-    }
-
-    fun metricRow(title: String, value: String, subtitle: String, icon: Int, action: () -> Unit) = column().apply {
-        identify(this, "metric:$title")
-        background = RippleDrawable(ColorStateList.valueOf(0x28696969), shape(panel, 20), null)
-        setPadding(dp(18), dp(18), dp(18), dp(18))
-        isFocusable = true
-        isClickable = true
-        contentDescription = "$title, $value, $subtitle. Open details"
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
+        val names = column().apply {
+            place(text(title, 15).apply { typeface = mediumTypeface })
+            if (subtitle != null) place(text(subtitle, 13, muted), top = 2)
+        }
+        addView(names, LinearLayout.LayoutParams(0, -2, 3f))
+        val reading = value?.let {
+            text(it, 15, if (it == "No data") muted else textColor).apply {
+                gravity = Gravity.END
+                typeface = mediumTypeface
+                fontFeatureSettings = "tnum"
             }
         }
-        addView(LinearLayout(activity).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(text(title, 15).apply { decorate(this, icon, 18, muted) }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ImageView(activity).apply {
+        if (reading != null) {
+            addView(reading, LinearLayout.LayoutParams(0, -2, 2f).apply { marginStart = dp(8) })
+        }
+        if (action != null) {
+            val chevron = ImageView(activity).apply {
                 setImageResource(R.drawable.ic_chevron_right)
                 setColorFilter(muted)
-            }, LinearLayout.LayoutParams(dp(18), dp(18)))
-        })
-        place(text(value, if (value.any(Char::isDigit)) 32 else 22, heading = true).apply {
-            fontFeatureSettings = "tnum"
-            isAccessibilityHeading = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(chevron, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(7) })
+            background = RippleDrawable(ColorStateList.valueOf(0x28696969), null, shape(Color.WHITE, 8))
+            buttonSemantics(this, listOfNotNull(title, subtitle, value).joinToString(", "))
+            setOnClickListener { action() }
+        } else if (reading != null) {
+            isScreenReaderFocusable = true
+            contentDescription = listOfNotNull(title, subtitle, value).joinToString(", ")
+        }
+        if (action != null || reading != null) {
+            names.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            reading?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
+
+    fun LinearLayout.divider() {
+        addView(View(activity).apply {
+            setBackgroundColor(line)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, top = 12)
-        place(text(subtitle, 13, muted).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, top = 6)
-        setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(-1, 1))
     }
 
     fun shape(color: Int, radius: Int, border: Int? = null) = GradientDrawable().apply {

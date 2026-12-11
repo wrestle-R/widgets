@@ -3,7 +3,6 @@ package com.widgets.gallery
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -28,9 +27,7 @@ internal class HistoryChart(
     private val pixel get() = resources.displayMetrics.density
     private val left get() = maxOf(38 * pixel, TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics) * 4.5f)
     private val right get() = width - 8 * pixel
-    var formatAxis: (Float) -> String = { value ->
-        if (value % 1f == 0f) value.toInt().toString() else String.format(Locale.getDefault(), "%.1f", value)
-    }
+    var formatAxis: (Int) -> String = java.text.NumberFormat.getIntegerInstance()::format
     private var downX = 0f
     private var downY = 0f
     private var scrubbing = false
@@ -48,21 +45,20 @@ internal class HistoryChart(
         if (values.isEmpty() || right <= left) return
         val slot = (right - left) / values.size
         val bar = minOf(slot * .55f, 22 * pixel)
-        paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics)
+        paint.typeface = resources.getFont(R.font.inter)
+        paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
         paint.strokeWidth = pixel
         val metrics = paint.fontMetrics
         val textHeight = metrics.bottom - metrics.top
         val top = maxOf(16 * pixel, -metrics.top + 6 * pixel)
         val floor = height - maxOf(30 * pixel, textHeight + 14 * pixel)
         val chartHeight = (floor - top).coerceAtLeast(0f)
-        for (fraction in listOf(0f, .5f, 1f)) {
-            val y = floor - chartHeight * fraction
+        for (tick in chartTicks(peak)) {
+            val y = floor - chartHeight * tick / peak
             paint.color = selection
             canvas.drawLine(left, y, right, y, paint)
             paint.color = muted
             paint.textAlign = Paint.Align.RIGHT
-            val tick = peak * fraction
             val label = formatAxis(tick)
             canvas.drawText(label, left - 8 * pixel, y - (metrics.ascent + metrics.descent) / 2, paint)
         }

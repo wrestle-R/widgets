@@ -8,6 +8,7 @@ internal data class PageLocation(
     val scrollY: Int = 0,
     val historyRange: Int = 7,
     val dayOffset: Int = 0,
+    val showChart: Boolean = false,
 )
 
 // Every push stores the actual page state so Up and Back return to the same place.
