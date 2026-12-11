@@ -12,8 +12,8 @@ android {
         applicationId = "com.widgets.gallery"
         minSdk = 28
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.1.1"
+        versionCode = 9
+        versionName = "0.1.2"
     }
     buildTypes {
         debug {
