@@ -68,7 +68,8 @@ class MainActivity : Activity() {
     private var discardPrompt: AlertDialog? = null
 
     private var screen = Screen.Home
-    private val widgetEntry get() = launcherConfig || intent.action == EDIT_WIDGET
+    private var entryMode = AppEntryMode.App
+    private val widgetEntry get() = entryMode != AppEntryMode.App
     private val historyRanges = listOf(7, 30, HISTORY_DAYS)
     private var historyRange = historyRanges.first()
     private var selectedDayOffset = 0
@@ -84,8 +85,9 @@ class MainActivity : Activity() {
     private var pendingPinToken: String? = null
     private var pinAwaitingReturn = false
     private var pinPending = false
+    private var pinBaseline = emptySet<Int>()
     private var restoredScroll: Int? = null
-    private val launcherConfig get() = intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
+    private val launcherConfig get() = entryMode == AppEntryMode.LauncherConfig
     private val liveUnlockPermission = 86
     private val trackingObserver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -122,6 +124,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        entryMode = resolveEntryMode(savedInstanceState?.getString("entryMode"),
+            intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, intent.action == EDIT_WIDGET)
+        pinBaseline = savedInstanceState?.getIntArray("pinBaseline")?.toSet().orEmpty()
         updates.restore(savedInstanceState)
         advancedAppearance = savedInstanceState?.getBoolean("advancedAppearance") ?: false
         pendingPinToken = savedInstanceState?.getString("pendingPinToken")
@@ -198,7 +203,8 @@ class MainActivity : Activity() {
         if (isFinishing) return
         checkPinResult()
         if (pinPending && pinAwaitingReturn) {
-            pinPending = false
+            // A new registered placement means confirmation is still completing; keep Add disabled.
+            pinPending = kind.ids(this).any { it !in pinBaseline }
             pinAwaitingReturn = false
         }
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
@@ -265,6 +271,8 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         updates.save(outState)
+        outState.putString("entryMode", entryMode.name)
+        outState.putIntArray("pinBaseline", pinBaseline.toIntArray())
         outState.putBoolean("advancedAppearance", advancedAppearance)
         outState.putString("pendingPinToken", pendingPinToken)
         outState.putBoolean("pinPending", pinPending)
@@ -400,7 +408,7 @@ class MainActivity : Activity() {
         it.copy(design = kind.design(this, it.design).id)
     }
 
-    private fun hasUnsavedAppearance(): Boolean = screen == Screen.WidgetSettings && draft?.let {
+    private fun hasUnsavedAppearance(): Boolean = screen == Screen.WidgetSettings && selectedId in kind.ids(this) && draft?.let {
         it != savedAppearance(selectedId)
     } == true
 
@@ -415,12 +423,19 @@ class MainActivity : Activity() {
 
     private fun goBack() = confirmLeaving { leavePage() }
 
-    private fun leavePage() {
+    private fun resetEditorSession() {
         draft = null
         newWidgetBase = null
         advancedAppearance = false
         pendingPinToken = null
         pinPending = false
+        pinAwaitingReturn = false
+        pinBaseline = emptySet()
+        lastPreviewNote = null
+    }
+
+    private fun leavePage() {
+        resetEditorSession()
         val parent = navigation.pop()
         if (parent != null) {
             screen = parent.page
@@ -449,11 +464,14 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
+        discardPrompt?.dismiss()
+        discardPrompt = null
         if (newIntent.action == Intent.ACTION_MAIN) {
             if (widgetEntry) confirmLeaving {
                 intent = newIntent
+                entryMode = AppEntryMode.App
                 navigation.clear()
-                draft = null
+                resetEditorSession()
                 selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
                 screen = Screen.Home
                 restoredScroll = 0
@@ -463,6 +481,8 @@ class MainActivity : Activity() {
         }
         confirmLeaving {
             intent = newIntent
+            entryMode = resolveEntryMode(null, newIntent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, newIntent.action == EDIT_WIDGET)
+            resetEditorSession()
             selectedId = newIntent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             kind = WidgetKind.entries.firstOrNull { selectedId in it.ids(this) }
                 ?: WidgetKind.entries.firstOrNull { it.name == newIntent.action } ?: WidgetKind.Unlocks
@@ -560,6 +580,10 @@ class MainActivity : Activity() {
             val schedule = SleepReadings.schedule(this@MainActivity)
             body.place(text("Usual schedule · ${scheduleTimes(schedule)}", 14, muted), top = 12)
         }
+        if (allowed && readingError && readingAvailable(kind)) {
+            body.place(text("Couldn't refresh. Showing the last reading.", 14, muted), top = 12)
+            body.place(button("Try again", quiet = true) { retryReadings() }, top = 8)
+        }
         if (allowed && !loadingReadings && !readingAvailable(kind)) {
             body.place(text(if (kind == WidgetKind.Sleep && !readingError && sleepReading.label != "Sleep unavailable")
                 "Your first estimate appears after a night of phone inactivity. Check that your usual sleep times are correct."
@@ -624,7 +648,7 @@ class MainActivity : Activity() {
         val days = history.takeIf { it.lastOrNull()?.date == today } ?: historyDates(today, HISTORY_DAYS).map { HistoryDay(it, null, null, null) }
         when (kind) {
             WidgetKind.Unlocks -> showHistory("Daily phone unlocks", days,
-                days.map { if (it.date == today) reading.count else it.unlocks }, format = NumberFormat.getIntegerInstance()::format)
+                days.map { if (it.date == today) reading.count ?: it.unlocks else it.unlocks }, format = NumberFormat.getIntegerInstance()::format)
             WidgetKind.Sleep -> {
                 val live = sleepReading.sleep
                 val date = live?.let { java.time.Instant.ofEpochMilli(it.wakeTime).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
@@ -641,7 +665,7 @@ class MainActivity : Activity() {
     }
 
     private fun startNewWidget() {
-        draft = null
+        resetEditorSession()
         selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
         designId = kind.design(this, "").id
         newWidgetBase = Appearance(light = !ui.dark, design = designId)
@@ -860,7 +884,7 @@ class MainActivity : Activity() {
         }, top = 10)
         panelView.place(result, top = 4)
         panelView.place(periods, top = 4)
-        panelView.place(chart, top = 14, height = 160)
+        panelView.place(chart, top = 14, height = (160 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt())
         panelView.place(button(if (kind == WidgetKind.Sleep) "Latest estimate" else "Today", quiet = true) {
             val target = if (kind == WidgetKind.Sleep) (values.lastIndex - values.indexOfLast { it != null }).coerceIn(0, values.lastIndex) else 0
             if (target >= historyRange) historyRange = historyRanges.first { it > target }
@@ -889,6 +913,10 @@ class MainActivity : Activity() {
         val feed = feedReading
         body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted))
         body.place(text("Today", 32, heading = true), top = 6)
+        if (readingError) {
+            body.place(text("Couldn't refresh your readings.", 14, muted), top = 12)
+            body.place(button("Try again", quiet = true) { retryReadings() }, top = 4)
+        }
         body.place(metricRow("App Unlocks", reading.count?.let(number::format) ?: emptyReadingLabel(WidgetKind.Unlocks),
             if (reading.count != null) "Phone unlocks today" else if (Readings.hasUsageAccess(this@MainActivity)) "View phone activity" else "Allow access to start counting", R.drawable.ic_lock_keyhole) {
             showDashboard(WidgetKind.Unlocks)
@@ -948,12 +976,14 @@ class MainActivity : Activity() {
         body.place(text(if (isNew) "Add widget" else "Edit widget", 28, heading = true))
         body.place(text(kind.title, 14, muted), top = 6)
         if (!isNew && selectedId !in ids) {
+            draft = null
             body.place(text("This widget is no longer on your home screen.", 16, muted), top = 20)
             if (!launcherConfig) body.place(button("Back to widgets") {
                 draft = null
                 if (navigation.parent?.page == Screen.Widgets) leavePage()
                 else {
                     intent = Intent(this@MainActivity, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+                    entryMode = AppEntryMode.App
                     navigation.clear()
                     navigation.push(PageLocation(Screen.Home, kind.name))
                     navigation.push(PageLocation(Screen.Dashboard, kind.name))
@@ -981,7 +1011,8 @@ class MainActivity : Activity() {
                 useSample && readingError -> "Sample preview · your reading is currently unavailable"
                 useSample && kind == WidgetKind.Sleep && Readings.hasUsageAccess(this@MainActivity) -> "Sample preview · your first estimate appears after a night of inactivity"
                 useSample -> "Sample preview · enable tracking in the app for live data"
-                else -> "Live reading · each widget has its own appearance"
+                readingError -> "Last reading · refresh unavailable"
+                else -> "Your latest reading · each widget has its own appearance"
             }
             sampleNote.accessibilityLiveRegion = if (lastPreviewNote != note) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
             if (sampleNote.text.toString() != note) sampleNote.text = note
@@ -1082,6 +1113,7 @@ class MainActivity : Activity() {
                 confirmLeaving {
                     draft = null
                     intent = Intent(this@MainActivity, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+                    entryMode = AppEntryMode.App
                     navigation.push(PageLocation(Screen.Home, kind.name))
                     screen = Screen.Dashboard
                     restoredScroll = 0
@@ -1178,7 +1210,7 @@ class MainActivity : Activity() {
             preview.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
                 if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) fitPreview()
             }
-            val sizeButton = button("Preview size $columns × $rows", quiet = true) { chooseSize() }
+            val sizeButton = button("Preview size $columns × $rows") { chooseSize() }
             addView(sizeButton, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
                 marginEnd = dp(8)
                 topMargin = dp(4)
@@ -1298,9 +1330,9 @@ class MainActivity : Activity() {
         pendingPinToken = null
         pinPending = false
         pinAwaitingReturn = false
-        draft = null
-        newWidgetBase = null
         if (screen == Screen.Preview) {
+            draft = null
+            newWidgetBase = null
             if (navigation.parent?.page == Screen.Widgets) leavePage()
             else {
                 navigation.clear()
@@ -1318,6 +1350,7 @@ class MainActivity : Activity() {
     private fun pin(kind: WidgetKind, design: Design, appearance: Appearance) {
         if (pinPending) return
         if (manager.isRequestPinAppWidgetSupported) {
+            val baseline = kind.ids(this).toSet()
             val token = UUID.randomUUID().toString()
             val extras = Bundle().apply {
                 val actual = currentReading(kind)
@@ -1340,6 +1373,7 @@ class MainActivity : Activity() {
             val callback = PendingIntent.getBroadcast(this, 0, intent, mutable or PendingIntent.FLAG_ONE_SHOT)
             if (manager.requestPinAppWidget(kind.component(this), extras, callback)) {
                 pendingPinToken = token
+                pinBaseline = baseline
                 pinPending = true
                 pinAwaitingReturn = false
                 render(preserveScroll = true)

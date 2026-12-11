@@ -29,4 +29,12 @@ class AppNavigationTest {
         restored.clear()
         assertNull(restored.parent)
     }
+    @Test fun escapingWidgetModeSurvivesRecreationWithTheOriginalLaunchIntent() {
+        val opened = resolveEntryMode(null, launcherConfig = false, widgetEdit = true)
+        assertEquals(AppEntryMode.Widget, opened)
+        val savedAfterEscape = AppEntryMode.App.name
+        assertEquals(AppEntryMode.App, resolveEntryMode(savedAfterEscape, launcherConfig = false, widgetEdit = true))
+        assertEquals(AppEntryMode.LauncherConfig, resolveEntryMode(null, launcherConfig = true, widgetEdit = false))
+        assertEquals(AppEntryMode.App, resolveEntryMode(null, launcherConfig = false, widgetEdit = false))
+    }
 }

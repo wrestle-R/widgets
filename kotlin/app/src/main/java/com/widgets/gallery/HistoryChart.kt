@@ -48,12 +48,14 @@ internal class HistoryChart(
         if (values.isEmpty() || right <= left) return
         val slot = (right - left) / values.size
         val bar = minOf(slot * .55f, 22 * pixel)
-        val top = 16 * pixel
-        val floor = height - 30 * pixel
-        val chartHeight = (floor - top).coerceAtLeast(0f)
         paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics)
         paint.strokeWidth = pixel
+        val metrics = paint.fontMetrics
+        val textHeight = metrics.bottom - metrics.top
+        val top = maxOf(16 * pixel, -metrics.top + 6 * pixel)
+        val floor = height - maxOf(30 * pixel, textHeight + 14 * pixel)
+        val chartHeight = (floor - top).coerceAtLeast(0f)
         for (fraction in listOf(0f, .5f, 1f)) {
             val y = floor - chartHeight * fraction
             paint.color = selection
@@ -62,11 +64,12 @@ internal class HistoryChart(
             paint.textAlign = Paint.Align.RIGHT
             val tick = peak * fraction
             val label = formatAxis(tick)
-            canvas.drawText(label, left - 8 * pixel, y + 3 * pixel, paint)
+            canvas.drawText(label, left - 8 * pixel, y - (metrics.ascent + metrics.descent) / 2, paint)
         }
         paint.color = selection
-        canvas.drawRoundRect(left + slot * selected, top - 6 * pixel,
-            left + slot * (selected + 1), floor + 5 * pixel, 4 * pixel, 4 * pixel, paint)
+        // Mark selection below its date so the highlight cannot be mistaken for a value bar.
+        canvas.drawRoundRect(left + slot * (selected + .2f), height - 3 * pixel,
+            left + slot * (selected + .8f), height.toFloat(), pixel, pixel, paint)
         values.forEachIndexed { index, value ->
             val x = left + slot * (index + .5f)
             paint.color = if (index == selected) ink else muted
@@ -93,7 +96,7 @@ internal class HistoryChart(
                     index == values.lastIndex -> Paint.Align.RIGHT
                     else -> Paint.Align.CENTER
                 }
-                canvas.drawText(label, x, height - 8 * pixel, paint)
+                canvas.drawText(label, x, height - maxOf(8 * pixel, metrics.descent + 4 * pixel), paint)
             }
         }
     }

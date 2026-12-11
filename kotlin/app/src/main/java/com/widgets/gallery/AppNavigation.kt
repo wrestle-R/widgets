@@ -19,3 +19,13 @@ internal class PageHistory(saved: List<PageLocation> = emptyList()) {
     fun pop(): PageLocation? = if (trail.isEmpty()) null else trail.removeAt(trail.lastIndex)
     fun clear() = trail.clear()
 }
+
+internal enum class AppEntryMode { App, Widget, LauncherConfig }
+
+// A saved full-app session takes precedence over the intent that originally opened the activity.
+internal fun resolveEntryMode(saved: String?, launcherConfig: Boolean, widgetEdit: Boolean): AppEntryMode =
+    AppEntryMode.entries.firstOrNull { it.name == saved } ?: when {
+        launcherConfig -> AppEntryMode.LauncherConfig
+        widgetEdit -> AppEntryMode.Widget
+        else -> AppEntryMode.App
+    }
