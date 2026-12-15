@@ -51,7 +51,7 @@ internal object WidgetAppearance {
             .putString("color.$id", appearance.color.name)
             .putBoolean("minimal.$id", appearance.minimal)
             .apply()
-        UnlockRefresh.enqueue(context, intArrayOf(id), complete = complete)
+        UnlockRefresh.enqueue(context, intArrayOf(id)) { complete() }
         return true
     }
 

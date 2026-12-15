@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var body: LinearLayout
     private var kind = WidgetKind.Unlocks
+    private var awayReading = AwayReadings.unavailable("Waiting for Sleep")
     private var sleepReading = Reading(null, emptyList(), "No estimate yet", isSleep = true)
     private var columns = 2
     private var rows = 2
@@ -149,6 +150,7 @@ class MainActivity : Activity() {
         val placedKind = if (widgetEntry) WidgetKind.entries.firstOrNull { selectedId in it.ids(this) } else null
         kind = placedKind ?: WidgetKind.entries.firstOrNull { it.name == savedInstanceState?.getString("kind") }
             ?: intentKind ?: WidgetKind.Unlocks
+        if (savedInstanceState == null && kind == WidgetKind.Away) columns = 4
         if (savedInstanceState?.containsKey("opacity") == true) {
             draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
                 savedInstanceState.getString("draftDesign") ?: "classic",
@@ -497,13 +499,16 @@ class MainActivity : Activity() {
         readingError = false
         if (!Readings.hasUsageAccess(this)) {
             reading = Reading(null, emptyList(), "Enable Usage Access")
+            awayReading = AwayReadings.unavailable("Enable Usage Access")
             sleepReading = Reading(null, emptyList(), "Enable Usage Access", isSleep = true)
         }
         // The worker also saves history. Phone-event queries never block navigation or taps.
-        UnlockRefresh.enqueue(this) {
+        UnlockRefresh.enqueue(this) { captured ->
             val snapshot = runCatching {
                 val context = applicationContext
-                ReadingSnapshot(Readings.read(context), SleepReadings.read(context), FeedReadings.read(context),
+                ReadingSnapshot(captured?.unlocks ?: Readings.read(context),
+                    captured?.sleep ?: SleepReadings.read(context),
+                    captured?.away ?: AwayReadings.read(context), FeedReadings.read(context),
                     DailyHistory.read(context, LocalDate.now(), HISTORY_DAYS))
             }
             runOnUiThread {
@@ -515,8 +520,9 @@ class MainActivity : Activity() {
                         recentSavedSleep(next.history, LocalDate.now())?.sleep else null
                     val resolvedSleep = if (savedSleep != null) next.sleep.copy(sleep = savedSleep, label = "Saved estimate") else next.sleep
                     val changed = reading != next.unlocks || sleepReading != resolvedSleep ||
-                        feedReading != next.feed || history != next.history
+                        awayReading != next.away || feedReading != next.feed || history != next.history
                     reading = next.unlocks
+                    awayReading = next.away
                     sleepReading = resolvedSleep
                     feedReading = next.feed
                     history = next.history
@@ -534,7 +540,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private data class ReadingSnapshot(val unlocks: Reading, val sleep: Reading, val feed: Reading, val history: List<HistoryDay>)
+    private data class ReadingSnapshot(val unlocks: Reading, val sleep: Reading, val away: Reading, val feed: Reading, val history: List<HistoryDay>)
 
     private fun emptyReadingLabel(feature: WidgetKind): String = when {
         (feature == WidgetKind.Feed && !feedTrackingEnabled(this)) ||
@@ -543,6 +549,7 @@ class MainActivity : Activity() {
         loadingReadings -> "Loading…"
         readingError || (feature == WidgetKind.Unlocks && reading.count == null) ||
             (feature == WidgetKind.Sleep && sleepReading.label == "Sleep unavailable") -> "Reading unavailable"
+        feature == WidgetKind.Away -> if (awayReading.label == "Away unavailable") "Reading unavailable" else "Waiting for Sleep"
         feature == WidgetKind.Sleep -> "No estimate yet"
         else -> "No reading yet"
     }
@@ -556,11 +563,12 @@ class MainActivity : Activity() {
         val current = currentReading(kind)
         val allowed = trackingAllowed(kind)
         val label = when (kind) {
+            WidgetKind.Away -> "Screen off since waking"
             WidgetKind.Unlocks -> "Unlocks today"
             WidgetKind.Sleep -> current.sleep?.let { "Night ending ${wakeDate(it).format(logDateFormat)}" } ?: "Estimated sleep"
             WidgetKind.Feed -> "Items seen today"
         }
-        val value = current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
+        val value = current.away?.duration ?: current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
         val status = emptyReadingLabel(kind)
         body.place(text(label, 14, muted))
         if (value != null || allowed) {
@@ -569,12 +577,20 @@ class MainActivity : Activity() {
                 if (value != null) letterSpacing = 0f
             }, top = 3)
         }
+        if (kind == WidgetKind.Away && current.away != null) {
+            val wake = sleepReading.sleep?.takeIf { wakeDate(it) == LocalDate.now() }
+            if (wake != null) {
+                val time = android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(java.util.Date(wake.wakeTime))
+                body.place(text("Wake-up at $time · From Sleep", 13, muted), top = 2)
+            }
+        }
         if (current.sleep != null) {
             val detail = if (current.label == "Saved estimate") "Saved estimate" else "Estimated from phone inactivity"
             body.place(text(detail, 13, muted), top = 2)
         }
         if (!allowed) {
             val message = when (kind) {
+                WidgetKind.Away -> "Allow Usage Access for Sleep to estimate wake-up and Away to track screen-off time."
                 WidgetKind.Unlocks -> "Allow Usage Access for Widgets to count phone unlocks."
                 WidgetKind.Sleep -> "Allow Usage Access for Widgets to estimate sleep."
                 WidgetKind.Feed -> if (value != null) "Tracking paused. This is the last count for today."
@@ -585,6 +601,8 @@ class MainActivity : Activity() {
         } else if (readingError || (value == null && !loadingReadings && status == "Reading unavailable")) {
             if (value != null) body.place(text("Couldn't refresh. Showing the last reading.", 14, muted), top = 6)
             body.place(button("Try again") { retryReadings() }, top = 8)
+        } else if (kind == WidgetKind.Away && value == null && !loadingReadings) {
+            body.place(text("Away starts when Sleep finds today’s wake-up time.", 14, muted), top = 6)
         } else if (kind == WidgetKind.Sleep && value == null && !loadingReadings) {
             body.place(text("An estimate appears after a night of phone inactivity.", 14, muted), top = 6)
         }
@@ -640,6 +658,9 @@ class MainActivity : Activity() {
         val days = history.takeIf { it.lastOrNull()?.date == today }
             ?: historyDates(today, HISTORY_DAYS).map { HistoryDay(it, null, null, null) }
         return when (kind) {
+            WidgetKind.Away -> ActivityLog(days.map { day ->
+                LogDay(day.date, if (day.date == today) awayReading.away?.minutes ?: day.awayMinutes else day.awayMinutes)
+            })
             WidgetKind.Unlocks -> unlockLog(days, today, reading.count)
             WidgetKind.Sleep -> sleepLog(days, sleepReading.sleep, java.time.ZoneId.systemDefault())
             WidgetKind.Feed -> reelsLog(days)
@@ -655,7 +676,7 @@ class MainActivity : Activity() {
 
     private fun formatLogValue(value: Int?) = when {
         value == null -> "No data"
-        kind == WidgetKind.Sleep -> "${value / 60}h ${value % 60}m"
+        kind == WidgetKind.Sleep || kind == WidgetKind.Away -> "${value / 60}h ${value % 60}m"
         else -> NumberFormat.getIntegerInstance().format(value)
     }
 
@@ -673,6 +694,7 @@ class MainActivity : Activity() {
         }
         val count = formatLogValue(day.value)
         val unit = when (kind) {
+            WidgetKind.Away -> "screen off while awake"
             WidgetKind.Unlocks -> "unlocks"
             WidgetKind.Feed -> "Reels"
             WidgetKind.Sleep -> "estimated sleep"
@@ -692,6 +714,7 @@ class MainActivity : Activity() {
                     !allowed && kind == WidgetKind.Feed -> "Turn on Feed Activity in Android Accessibility to log Reels."
                     !allowed -> "Allow Usage Access for Widgets to start recording."
                     readingError -> "Couldn't refresh your readings."
+                    kind == WidgetKind.Away -> "Away starts when Sleep finds today’s wake-up time."
                     kind == WidgetKind.Sleep -> "Your first estimate appears after a night of phone inactivity."
                     kind == WidgetKind.Feed -> "Daily totals appear after you view Reels on Instagram."
                     else -> "Daily totals appear as you use your phone."
@@ -737,7 +760,7 @@ class MainActivity : Activity() {
         resetEditorSession()
         selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
         newWidgetBase = Appearance(light = !ui.dark, design = kind.design(this, "").id)
-        columns = 2
+        columns = if (kind == WidgetKind.Away) 4 else 2
         rows = 2
         navigate(Screen.Preview)
     }
@@ -755,7 +778,7 @@ class MainActivity : Activity() {
                     selectedId = id
                     draft = null
                     advancedAppearance = false
-                    columns = 2
+                    columns = if (kind == WidgetKind.Away) 4 else 2
                     rows = 2
                     navigate(Screen.WidgetSettings)
                 })
@@ -796,6 +819,9 @@ class MainActivity : Activity() {
                     }
                 }
                 updateFeatureStatus?.invoke()
+            } else if (kind == WidgetKind.Away) {
+                body.place(text("Away counts screen-off time after your final wake-up in Sleep. Once Sleep detects your next bedtime, Away removes overnight time from the previous day.", 14, muted), top = 12)
+                body.place(actionRow("Sleep", "Review your wake-up time and schedule") { showDashboard(WidgetKind.Sleep) })
             } else {
                 body.place(text("Live widget updates", 16, heading = true), top = 16)
                 body.place(text(if (kind.ids(this@MainActivity).isEmpty()) "Add an App Unlocks widget to use live updates."
@@ -852,7 +878,7 @@ class MainActivity : Activity() {
         }.apply { identify(this, "log:date") }
         val chart = HistoryChart(this@MainActivity, accent, muted, line).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            if (kind == WidgetKind.Sleep) formatAxis = { minutes ->
+            if (kind == WidgetKind.Sleep || kind == WidgetKind.Away) formatAxis = { minutes ->
                 "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
             }
         }
@@ -920,6 +946,12 @@ class MainActivity : Activity() {
             showDashboard(WidgetKind.Sleep)
         })
         body.divider()
+        body.place(listRow("Away",
+            awayReading.away?.let { "Screen off since waking" } ?: emptyReadingLabel(WidgetKind.Away),
+            value = awayReading.away?.duration, icon = R.drawable.ic_away) {
+            showDashboard(WidgetKind.Away)
+        })
+        body.divider()
         body.place(listRow("Feed Activity",
             when {
                 FeedCounter.connected -> "Items seen today"
@@ -952,7 +984,7 @@ class MainActivity : Activity() {
         val actual = currentReading(kind)
         val thumbnail = ImageView(this@MainActivity).apply {
             setImageBitmap(UnlockArt.bitmap(SizeF(54f, 54f), design,
-                if (actual.count == null && actual.sleep == null) sample(kind) else actual, appearance))
+                if (actual.count == null && actual.sleep == null && actual.away == null) sample(kind) else actual, appearance))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         listRow(title, "${if (appearance.light) "Light" else "Dark"}, ${appearance.opacity}% opacity",
@@ -991,7 +1023,7 @@ class MainActivity : Activity() {
         body.place(sampleNote, top = 6)
         updateEditorReading = {
             val actual = currentReading(kind)
-            val useSample = actual.count == null && actual.sleep == null
+            val useSample = actual.count == null && actual.sleep == null && actual.away == null
             updatePreview(preview, draft ?: baseline, previewSize, if (useSample) sample(kind) else actual)
             val note = when {
                 useSample -> "Sample reading"
@@ -1004,7 +1036,7 @@ class MainActivity : Activity() {
             lastPreviewNote = note
         }
         updateEditorReading?.invoke()
-        if (kind != WidgetKind.Sleep) {
+        if (kind == WidgetKind.Unlocks || kind == WidgetKind.Feed) {
             val choices = if (kind == WidgetKind.Feed) FeedReadings.designs else Catalog.designs(this@MainActivity)
             val current = kind.design(this@MainActivity, appearance.design)
             val title = if (kind == WidgetKind.Feed) "Feed source" else "Design"
@@ -1162,7 +1194,7 @@ class MainActivity : Activity() {
     }
 
     private fun updatePreview(view: ImageView, appearance: Appearance, size: SizeF, reading: Reading) {
-        val design = (if (reading.isFeed) WidgetKind.Feed else if (reading.isSleep) WidgetKind.Sleep else WidgetKind.Unlocks).design(this, appearance.design)
+        val design = kind.design(this, appearance.design)
         view.setImageBitmap(UnlockArt.bitmap(size, design, reading, appearance))
         view.contentDescription = reading.descriptionFor(design)
     }
@@ -1241,6 +1273,7 @@ class MainActivity : Activity() {
     private fun currentReading(kind: WidgetKind) = when (kind) {
         WidgetKind.Unlocks -> reading
         WidgetKind.Sleep -> sleepReading
+        WidgetKind.Away -> awayReading
         WidgetKind.Feed -> feedReading
     }
 
@@ -1251,6 +1284,13 @@ class MainActivity : Activity() {
     private fun sample(kind: WidgetKind): Reading {
         if (kind == WidgetKind.Feed) return Reading(43, listOf(14, 9, 8, 5, 7), "Today", isFeed = true)
         if (kind == WidgetKind.Unlocks) return Reading.sample
+        if (kind == WidgetKind.Away) {
+            val periods = listOf(390 to 510, 555 to 570, 588 to 625, 680 to 742,
+                850 to 932, 990 to 1058, 1090 to 1124, 1160 to 1180)
+            val day = AwayDay(0, 1440 * 60_000L, 1200 * 60_000L,
+                periods.map { (from, to) -> AwayPeriod(from * 60_000L, to * 60_000L) })
+            return Reading(null, emptyList(), "Sample screen-off time", away = day, isAway = true)
+        }
         val wake = java.time.LocalDate.now().atTime(7, 0).atZone(java.time.ZoneId.systemDefault())
         val estimate = SleepEstimate(
             wake.minusHours(7).minusMinutes(45).toInstant().toEpochMilli(),
@@ -1316,7 +1356,7 @@ class MainActivity : Activity() {
             val token = UUID.randomUUID().toString()
             val extras = Bundle().apply {
                 val actual = currentReading(kind)
-                val preview = if (actual.count == null && actual.sleep == null) sample(kind) else actual
+                val preview = if (actual.count == null && actual.sleep == null && actual.away == null) sample(kind) else actual
                 putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
                     previewWidget(this@MainActivity, design, preview, appearance, previewSize))
             }

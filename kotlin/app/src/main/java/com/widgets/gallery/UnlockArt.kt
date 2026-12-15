@@ -29,6 +29,7 @@ internal object UnlockArt {
         "classic" to 0xff713b11.toInt(),
         "orbit" to 0xff224f8f.toInt(),
         "ticket" to 0xff852947.toInt(),
+        "away" to 0xff2268b9.toInt(),
         "sleep" to 0xff553786.toInt(),
     )
 
@@ -62,6 +63,7 @@ internal object UnlockArt {
             if (!minimal) drawPattern()
             when {
                 reading.isFeed -> feed()
+                design.id == "away" -> away()
                 design.id == "sleep" -> sleep()
                 minimal || body < 88f -> compact()
                 design.id == "orbit" -> orbit()
@@ -120,6 +122,58 @@ internal object UnlockArt {
                     round(left, height * .86f, end - 1f, height * .90f, 1f, if (sum == 0) tint(quiet, 50) else color)
                 }
                 left = end
+            }
+        }
+
+        private fun away() {
+            val pad = body * .09f
+            val span = width - 2 * pad
+            val day = reading.away
+            val top = height * .09f
+            val bottom = height * .28f
+            val radius = body * .045f
+            if (!minimal) {
+                round(pad, top, width - pad, bottom, radius, tint(ink, 24))
+                if (day != null) {
+                    fun x(time: Long) = pad + span * ((time - day.start).toFloat() / (day.end - day.start))
+                    canvas.save()
+                    canvas.clipPath(Path().apply {
+                        addRoundRect(RectF(pad, top, width - pad, bottom), radius, radius, Path.Direction.CW)
+                    })
+                    for (period in day.periods) {
+                        val left = x(period.start)
+                        val right = maxOf(left + .7f, x(period.end))
+                        round(left, top, right, bottom, body * .014f, accent)
+                    }
+                    canvas.restore()
+                    val marker = x(day.now)
+                    round(marker - .65f, height * .44f, marker + .65f, height * .535f, .6f, ink)
+                }
+                for (tick in 0..4) {
+                    val x = pad + span * tick / 4
+                    round(x - .6f, height * .34f, x + .6f, height * .38f, 0f, tint(ink, 50))
+                }
+                val cx = width - pad - body * .065f
+                val cy = height * .81f
+                canvas.save()
+                repeat(4) {
+                    round(cx - body * .005f, cy - body * .06f, cx + body * .005f, cy + body * .06f, 0f, accent)
+                    canvas.rotate(45f, cx, cy)
+                }
+                canvas.restore()
+            }
+            val available = if (minimal) span else span - body * .17f
+            lineText("Away", pad, height * (if (minimal) .39f else .68f), body * .105f, available, tint(ink, 225))
+            val baseline = height * (if (minimal) .70f else .88f)
+            if (day == null) {
+                lineText(reading.label, pad, baseline, body * .115f, available, ink)
+            } else {
+                paint.typeface = Typeface.SERIF
+                paint.textSize = body * (if (minimal) .26f else .18f)
+                paint.color = ink
+                val measured = paint.measureText(value)
+                if (measured > available) paint.textSize *= available / measured
+                canvas.drawText(value, pad, baseline, paint)
             }
         }
 

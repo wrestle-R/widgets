@@ -57,10 +57,11 @@ internal data class Reading(
     val count: Int?, val buckets: List<Int?>, val label: String,
     val dailyUnlocks: Map<LocalDate, Int> = emptyMap(),
     val sleep: SleepEstimate? = null, val isSleep: Boolean = false, val isFeed: Boolean = false,
+    val away: AwayDay? = null, val isAway: Boolean = false,
 ) {
-    val value: String get() = sleep?.duration ?: count?.toString() ?: "—"
+    val value: String get() = away?.duration ?: sleep?.duration ?: count?.toString() ?: "—"
     val accessibilityLabel: String
-        get() = if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
+        get() = if (isAway) "Away. $value. $label" else if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
             ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today. Past seven days, oldest first: ${buckets.joinToString { it?.toString() ?: "no data" }}"
 
     companion object {
@@ -137,6 +138,7 @@ internal const val EXTRA_PIN_TOKEN = "pin_token"
 internal const val WIDGET_PIN_CONFIRMED = "com.widgets.gallery.WIDGET_PIN_CONFIRMED"
 
 class UnlocksWidget : GalleryWidget()
+class AwayWidget : GalleryWidget()
 class SleepWidget : GalleryWidget()
 class FeedWidget : GalleryWidget()
 
@@ -193,6 +195,7 @@ abstract class GalleryWidget : AppWidgetProvider() {
 
 internal enum class WidgetKind(val title: String, val provider: Class<out GalleryWidget>) {
     Unlocks("App Unlocks", UnlocksWidget::class.java),
+    Away("Away", AwayWidget::class.java),
     Sleep("Sleep", SleepWidget::class.java),
     Feed("Feed Activity", FeedWidget::class.java);
 
@@ -200,6 +203,7 @@ internal enum class WidgetKind(val title: String, val provider: Class<out Galler
     fun ids(context: Context): IntArray = AppWidgetManager.getInstance(context).getAppWidgetIds(component(context))
     fun design(context: Context, id: String): Design =
         when (this) {
+            Away -> awayDesign
             Sleep -> sleepDesign
             Feed -> FeedReadings.designs.firstOrNull { it.id == id } ?: FeedReadings.combined
             Unlocks -> Catalog.design(context, id)
@@ -207,12 +211,14 @@ internal enum class WidgetKind(val title: String, val provider: Class<out Galler
 
     fun read(context: Context): Reading =
         when (this) {
+            Away -> AwayReadings.read(context)
             Sleep -> SleepReadings.read(context)
             Feed -> FeedReadings.read(context)
             Unlocks -> Readings.read(context)
         }
 
     companion object {
+        private val awayDesign = Design("away", "Away", "Screen off since waking", 0xff4d94e7.toInt())
         private val sleepDesign = Design("sleep", "Sleep", "Estimated overnight sleep", 0xffd9c6ff.toInt())
     }
 }
@@ -235,12 +241,13 @@ internal object UnlockRefresh {
         context: Context,
         targets: IntArray? = null,
         delayMillis: Long = 0,
-        complete: () -> Unit = {},
+        complete: (DailyHistory.Snapshot?) -> Unit = {},
     ) = executor.schedule({
+        var snapshot: DailyHistory.Snapshot? = null
         try {
-            refresh(context.applicationContext, targets)
+            snapshot = refresh(context.applicationContext, targets)
         } finally {
-            complete()
+            complete(snapshot)
         }
     }, delayMillis, TimeUnit.MILLISECONDS)
 
@@ -249,9 +256,9 @@ internal object UnlockRefresh {
     private data class Frame(val reading: Reading, val appearance: Appearance, val options: Map<String, Any?>, val sleepInterval: String?)
     private val frames = mutableMapOf<Int, Frame>()
 
-    private fun refresh(context: Context, targets: IntArray?) {
+    private fun refresh(context: Context, targets: IntArray?): DailyHistory.Snapshot? {
         val manager = AppWidgetManager.getInstance(context)
-        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return
+        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return null
         val history = if (targets == null && Readings.hasUsageAccess(context)) DailyHistory.capture(context) else null
         val widgets = WidgetKind.entries.associateWith { it.ids(context) }
         frames.keys.retainAll(widgets.values.flatMap { it.asList() }.toSet())
@@ -259,8 +266,9 @@ internal object UnlockRefresh {
             val updates = if (targets == null) ids.asList() else ids.filter(targets::contains)
             if (updates.isEmpty()) continue
             val reading = when (kind) {
-                WidgetKind.Unlocks -> history?.first
-                WidgetKind.Sleep -> history?.second
+                WidgetKind.Unlocks -> history?.unlocks
+                WidgetKind.Sleep -> history?.sleep
+                WidgetKind.Away -> history?.away
                 WidgetKind.Feed -> null
             } ?: kind.read(context)
             for (id in updates) {
@@ -296,6 +304,7 @@ internal object UnlockRefresh {
                 frames[id] = frame
             }
         }
+        return history
     }
 
     @android.annotation.TargetApi(31)

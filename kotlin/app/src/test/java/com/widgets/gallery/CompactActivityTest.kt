@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w320dp-h640dp")
 class CompactActivityTest {
-    @Test fun homeFitsAllThreeEntriesWithReadableAndroidTouchTargets() {
+    @Test fun homeFitsAllFourEntriesWithReadableAndroidTouchTargets() {
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             refresh(activity)
@@ -111,6 +111,22 @@ class CompactActivityTest {
         }
     }
 
+    @Test fun awayOpensWideEditorAndLinksToSleep() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            refresh(activity)
+            click(activity, "Away,")
+            assertNotNull(find(activity, "Screen off since waking"))
+            click(activity, "Add widget")
+            assertNotNull(find(activity, "Preview size 4 × 2"))
+            assertNotNull(find(activity, "Add to home screen"))
+            click(activity, "Back to Away")
+            click(activity, "Tracking options")
+            click(activity, "Sleep,")
+            assertNotNull(find(activity, "Sleep schedule"))
+        }
+    }
+
     @Test fun directEntryForARemovedWidgetOffersRecovery() {
         val intent = Intent(RuntimeEnvironment.getApplication(), MainActivity::class.java).setAction(EDIT_WIDGET)
         Robolectric.buildActivity(MainActivity::class.java, intent).setup().use { controller ->
@@ -126,7 +142,7 @@ class CompactActivityTest {
 
     private fun assertHomeFits(activity: MainActivity) {
         val root = layout(activity)
-        for (title in listOf("App Unlocks,", "Sleep,", "Feed Activity,")) {
+        for (title in listOf("App Unlocks,", "Sleep,", "Away,", "Feed Activity,")) {
             val row = find(activity, title) ?: error("Missing home action $title")
             assertTrue("$title is too small", row.height >= 48 * activity.resources.displayMetrics.density)
             assertTrue("$title is below the fold", bounds(root, row).bottom <= root.height)

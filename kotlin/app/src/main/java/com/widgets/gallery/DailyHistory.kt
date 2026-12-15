@@ -13,6 +13,7 @@ internal data class HistoryDay(
     val reels: Int?,
     val unlocks: Int?,
     val sleep: SleepEstimate? = null,
+    val awayMinutes: Int? = null,
 )
 
 internal fun historyDates(end: LocalDate, days: Int): List<LocalDate> =
@@ -31,12 +32,17 @@ internal object DailyHistory {
         val reels = FeedReadings.reelHistory(context, today)
         return historyDates(today, days).map { date ->
             val sleep = decodeSleepPeriods(saved["periods.$date"] as? String)
-            HistoryDay(date, sleep?.minutes ?: saved["sleep.$date"] as? Int, reels[date], saved["unlocks.$date"] as? Int, sleep)
+            HistoryDay(date, sleep?.minutes ?: saved["sleep.$date"] as? Int, reels[date], saved["unlocks.$date"] as? Int, sleep, saved["away.$date"] as? Int)
         }
     }
 
+    fun savedSleep(context: Context, date: LocalDate) =
+        decodeSleepPeriods(prefs(context).getString("periods.$date", null))
+
+    data class Snapshot(val unlocks: Reading, val sleep: Reading, val away: Reading)
+
     // The refresh worker calls this even when there are no pinned widgets.
-    fun capture(context: Context): Pair<Reading, Reading> {
+    fun capture(context: Context): Snapshot {
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
         val today = now.atZone(zone).toLocalDate()
@@ -60,9 +66,20 @@ internal object DailyHistory {
             edit.putInt("sleep.$date", minutes)
             edit.putString("periods.$date", encodeSleepPeriods(estimate))
         }
-        trimHistoryKeys(prefs.all.keys, today, "sleep.", "periods.", "unlocks.").forEach(edit::remove)
+        fun sleepOn(date: LocalDate) = sleep.sleep?.takeIf { it.wakeDay(zone) == date } ?: savedSleep(context, date)
+        val currentNight = sleepOn(today)
+        val away = AwayReadings.read(context, today, zone, now, currentNight)
+        away.away?.let { edit.putInt("away.$today", it.minutes) }
+        // Once Sleep confirms bedtime, remove last night's screen-off time from yesterday.
+        val yesterday = today.minusDays(1)
+        if (backfill || currentNight != savedSleep(context, today)) {
+            AwayReadings.read(context, yesterday, zone, now, sleepOn(yesterday), currentNight).away?.let {
+                edit.putInt("away.$yesterday", it.minutes)
+            }
+        }
+        trimHistoryKeys(prefs.all.keys, today, "away.", "sleep.", "periods.", "unlocks.").forEach(edit::remove)
         edit.apply()
-        return unlocks to sleep
+        return Snapshot(unlocks, sleep, away)
     }
 }
 

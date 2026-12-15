@@ -23,7 +23,7 @@ internal object SleepReadings {
             .putLong("bedtime", schedule.bedtime.toSecondOfDay().toLong())
             .putLong("wakeTime", schedule.wakeTime.toSecondOfDay().toLong())
             .apply()
-        UnlockRefresh.enqueue(context, WidgetKind.Sleep.ids(context))
+        UnlockRefresh.enqueue(context)
     }
 
     // API 28 publishes ACTIVITY_RESUMED under the older MOVE_TO_FOREGROUND name.

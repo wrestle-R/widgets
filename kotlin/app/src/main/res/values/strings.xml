@@ -2,6 +2,8 @@
     <string name="app_name">Widgets</string>
     <string name="unlocks_name">App Unlocks</string>
     <string name="widget_opacity_value">Background opacity   %1$d%%</string>
+    <string name="away_name">Away</string>
+    <string name="away_description">Screen-off time since waking, based on Sleep</string>
     <string name="sleep_name">Sleep</string>
     <string name="sleep_description">Estimated overnight sleep</string>
     <string name="feed_description">Daily Instagram posts and Reels, Shorts, X posts and Reddit posts</string>
