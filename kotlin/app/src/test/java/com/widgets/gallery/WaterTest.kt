@@ -34,6 +34,35 @@ class WaterTest {
         assertEquals(250, Drinks.today(context, day).ml)
     }
 
+    @Test fun staleFinalCallbacksCompleteButCannotInterruptANewerUndo() {
+        val first = Drinks.change(context, false, day)!!
+        val second = Drinks.change(context, false, day)!!
+        val undo = Drinks.change(context, true, day)!!
+        val frames = mutableListOf<Int>()
+        var completed = 0
+        fun finish(pour: Pour) = Drinks.finishAnimation(pour, { frames.add(pour.after.ml) }, { completed++ })
+        // Replay pending callbacks while the undo still owns the launcher.
+        finish(first)
+        finish(second)
+        assertTrue(frames.isEmpty())
+        assertEquals(2, completed)
+        finish(undo)
+        assertEquals(listOf(250), frames)
+        assertEquals(3, completed)
+    }
+
+    @Test fun delayedMidnightRefreshUsesTheNewLocalDayAcrossDst() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        val clock = java.time.Clock.fixed(java.time.Instant.parse("2026-03-08T05:05:00Z"), zone)
+        val before = LocalDate.now(clock)
+        Drinks.change(context, false, before)
+        val alarm = Drinks.nextMidnight(clock)
+        assertEquals(java.time.Instant.parse("2026-03-09T04:00:00Z"), alarm)
+        val after = LocalDate.now(java.time.Clock.fixed(alarm.plusSeconds(900), zone))
+        assertEquals(0, Drinks.today(context, after).ml)
+        assertEquals(250, Drinks.today(context, before).ml)
+    }
+
     @Test fun midnightStartsEmptyWithoutLosingYesterday() {
         val tomorrow = day.plusDays(1)
         repeat(7) { Drinks.change(context, false, day) }

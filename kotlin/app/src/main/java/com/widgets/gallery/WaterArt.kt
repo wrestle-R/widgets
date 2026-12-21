@@ -163,7 +163,12 @@ internal class WaterArt(
             c.drawRect(w * (if (i%2 == 0) .897f else .923f), y-step*.35f, w*.96f, y+step*.35f, p)
             if (i%2 == 0) {
                 val mark = (water.goal * i / 8000.0).toString().removeSuffix(".0")
-                text(if (i == 8) "$mark L" else mark, .825f*w, y, .041f*b, .123f*w, color, true)
+                if (i == 8) {
+                    p.clearShadowLayer()
+                    p.color = paper
+                    c.drawRoundRect(.755f*w, y-.032f*b, .895f*w, y+.032f*b, step, step, p)
+                    text("$mark L", .825f*w, y, .046f*b, .123f*w, ink, true)
+                } else text(mark, .825f*w, y, .041f*b, .123f*w, color, true)
             }
             p.clearShadowLayer()
         }

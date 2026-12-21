@@ -95,6 +95,23 @@ class CompactActivityTest {
         }
     }
 
+    @Test fun customColorDraftSurvivesRecreation() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            refresh(activity)
+            click(activity, "Water Drink,")
+            click(activity, "Add widget")
+            click(activity, "Custom")
+            val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNotNull(find(activity, "✓ Custom"))
+            controller.recreate()
+            refresh(controller.get())
+            assertNotNull(find(controller.get(), "✓ Custom"))
+        }
+    }
+
     @Test fun firstWidgetOpensItsEditorAndBackReturnsToTheFeature() {
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
             val activity = controller.get()

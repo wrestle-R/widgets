@@ -242,7 +242,7 @@ internal object UnlockRefresh {
         if (WidgetKind.Water.ids(context).isNotEmpty()) {
             // DATE_CHANGED delivery is restricted on some Android versions. Use an inexact
             // non-waking alarm as a fallback without requesting exact alarm access.
-            val midnight = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()
+            val midnight = Drinks.nextMidnight()
             val tick = PendingIntent.getBroadcast(context, 0,
                 Intent(context, UnlockDateReceiver::class.java).setAction(Intent.ACTION_DATE_CHANGED),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -276,6 +276,11 @@ internal object UnlockRefresh {
 
     private data class Frame(val reading: Reading, val appearance: Appearance, val options: Map<String, Any?>, val sleepInterval: String?)
     private val frames = mutableMapOf<Int, Frame>()
+
+    fun finishWater(context: Context, ids: IntArray, pour: Pour, complete: () -> Unit) =
+        executor.schedule({
+            Drinks.finishAnimation(pour, { refresh(context.applicationContext, ids) }, complete)
+        }, pour.duration.toLong(), TimeUnit.MILLISECONDS)
 
     fun waterFrame(context: Context, ids: IntArray, pour: Pour, delay: Long, current: () -> Boolean) =
         executor.schedule({

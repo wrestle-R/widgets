@@ -9,7 +9,6 @@ import android.os.SystemClock
 import android.widget.RemoteViews
 import java.time.LocalDate
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 
 internal data class Water(val ml: Int, val goal: Int = 2000, val serving: Int = 250) {
     val fraction get() = (ml.toFloat() / goal).coerceIn(0f, 1f)
@@ -37,6 +36,9 @@ internal data class Pour(val before: Water, val after: Water, val started: Long 
 
 // Store the actual servings. Changing the next glass size must never rewrite a previous drink.
 internal object Drinks {
+    fun nextMidnight(clock: java.time.Clock = java.time.Clock.systemDefaultZone()) =
+        LocalDate.now(clock).plusDays(1).atStartOfDay(clock.zone).toInstant()
+
     val goals = listOf(1000, 1500, 2000, 2500, 3000, 3500, 4000)
     val servings = listOf(100, 150, 200, 250, 300, 350, 500)
     private fun prefs(context: Context) = context.getSharedPreferences("water", Context.MODE_PRIVATE)
@@ -58,12 +60,19 @@ internal object Drinks {
     @Synchronized fun configure(context: Context, goal: Int, serving: Int) {
         require(goal in goals && serving in servings)
         prefs(context).edit().putInt("goal", goal).putInt("serving", serving).apply()
-        version.incrementAndGet()
+        active = null
         UnlockRefresh.enqueue(context, WidgetKind.Water.ids(context))
     }
 
-    private var active: Pair<LocalDate, Pour>? = null
-    private val version = AtomicLong()
+    @Volatile private var active: Pair<LocalDate, Pour>? = null
+
+    fun finishAnimation(pour: Pour, render: () -> Unit, complete: () -> Unit) {
+        try {
+            if (active?.second === pour) render()
+        } finally {
+            complete()
+        }
+    }
 
     @Synchronized fun change(context: Context, undo: Boolean, date: LocalDate = LocalDate.now(),
                              complete: () -> Unit = {}): Pour? {
@@ -83,14 +92,13 @@ internal object Drinks {
         val from = previous?.level(previous.progress()) ?: before.ml.toFloat()
         val pour = Pour(before, before.copy(ml = list.sum()), fromMl = from)
         active = date to pour
-        val token = version.incrementAndGet()
         val ids = WidgetKind.Water.ids(context)
         // Only the latest tap owns the animation. Always finish the receiver with a fresh static frame.
         if (ids.isNotEmpty() && ValueAnimator.areAnimatorsEnabled()) {
             for (delay in 0 until pour.duration step 145) {
-                UnlockRefresh.waterFrame(context, ids, pour, delay.toLong()) { token == version.get() }
+                UnlockRefresh.waterFrame(context, ids, pour, delay.toLong()) { active?.second === pour }
             }
-            UnlockRefresh.enqueue(context, ids, pour.duration.toLong()) { complete() }
+            UnlockRefresh.finishWater(context, ids, pour, complete)
         } else if (ids.isNotEmpty()) UnlockRefresh.enqueue(context, ids) { complete() } else complete()
         return pour
     }

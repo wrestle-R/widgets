@@ -164,12 +164,7 @@ class MainActivity : Activity() {
         kind = placedKind ?: WidgetKind.entries.firstOrNull { it.name == savedInstanceState?.getString("kind") }
             ?: intentKind ?: WidgetKind.Unlocks
         if (savedInstanceState == null && kind == WidgetKind.Away) columns = 4
-        if (savedInstanceState?.containsKey("opacity") == true) {
-            draft = Appearance(savedInstanceState.getInt("opacity"), savedInstanceState.getBoolean("light"),
-                savedInstanceState.getString("draftDesign") ?: "classic",
-                WidgetColor.fromId(savedInstanceState.getString("draftColor")),
-                savedInstanceState.getBoolean("draftMinimal"))
-        }
+        draft = savedInstanceState?.getBundle("draft")?.let(::readAppearance)
 
         @Suppress("DEPRECATION")
         val savedTrail = savedInstanceState?.getParcelableArrayList<Bundle>("pageTrail").orEmpty()
@@ -314,13 +309,7 @@ class MainActivity : Activity() {
                 putBoolean("chart", entry.showChart)
             }
         }))
-        draft?.let {
-            outState.putInt("opacity", it.opacity)
-            outState.putBoolean("light", it.light)
-            outState.putString("draftDesign", it.design)
-            outState.putString("draftColor", it.color.name)
-            outState.putBoolean("draftMinimal", it.minimal)
-        }
+        draft?.let { outState.putBundle("draft", appearanceBundle(it)) }
     }
 
     private fun accessibilityFocus(view: View): Int? {
@@ -1027,7 +1016,8 @@ class MainActivity : Activity() {
                     strip.addView(tile, LinearLayout.LayoutParams(dp(width), -2).apply { marginEnd = dp(12) })
                 }
                 body.place(android.widget.HorizontalScrollView(this@MainActivity).apply {
-                    setPadding(0, 0, 0, dp(8))
+                    scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET
+                    strip.setPadding(0, 0, 0, dp(10))
                     addView(strip)
                     post { scrollTo(strips[feature] ?: 0, 0) }
                     setOnScrollChangeListener { _, x, _, _, _ -> strips[feature] = x }
@@ -1545,6 +1535,7 @@ class MainActivity : Activity() {
                 putExtra(EXTRA_LIGHT, appearance.light)
                 putExtra(EXTRA_OPACITY, appearance.opacity)
                 putExtra(EXTRA_COLOR, appearance.color.name)
+                appearance.custom?.let { putExtra("custom", it) }
                 putExtra(EXTRA_MINIMAL, appearance.minimal)
                 putExtra(EXTRA_PIN_TOKEN, token)
             }
