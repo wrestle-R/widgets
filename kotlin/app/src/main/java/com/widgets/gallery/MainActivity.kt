@@ -615,7 +615,7 @@ class MainActivity : Activity() {
             FeedSource.entries.sortedByDescending { current.countFor(it.design) }.forEach { source ->
                 val n = current.countFor(source.design)
                 hero.place(text("${source.label}   ${formatLogValue(n)}", 14), top = 10)
-                hero.place(dashboard.meter(kind, (n ?: 0).toFloat() / current.count.coerceAtLeast(1)), top = 4, height = 5)
+                if (n != null) hero.place(dashboard.meter(kind, n.toFloat() / current.count.coerceAtLeast(1)), top = 4, height = 5)
             }
         }
         if (!allowed) {
@@ -983,6 +983,7 @@ class MainActivity : Activity() {
 
     private fun dashboardTiles(features: List<WidgetKind>) = with(ui) {
         val large = resources.configuration.fontScale > 1.3f
+        val compact = large || resources.configuration.screenWidthDp < 350 || resources.configuration.screenHeightDp < 680
         fun tile(feature: WidgetKind, wide: Boolean): View {
             val data = currentReading(feature)
             val value = readingValue(data)
@@ -996,12 +997,12 @@ class MainActivity : Activity() {
                     ?.let { "Yesterday · $it" } ?: "Unlocks today"
                 else -> data.label
             }
-            if (large) return listRow(feature.title, null, value) {
+            if (compact) return listRow(feature.title, if (large && value == null) null else detail, value) {
                 showDashboard(feature)
             }.apply { contentDescription = listOfNotNull(feature.title, value, detail).joinToString(", ") }
             return dashboard.tile(feature, value, detail, wide, data) { showDashboard(feature) }
         }
-        if (large || resources.configuration.screenWidthDp < 350 && resources.configuration.fontScale > 1.1f) {
+        if (compact) {
             features.forEach { body.place(tile(it, true), top = 6) }
         } else {
             val first = features.size % 2
