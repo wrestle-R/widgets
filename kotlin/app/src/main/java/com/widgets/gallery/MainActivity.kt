@@ -619,14 +619,14 @@ class MainActivity : Activity() {
         val hero = dashboard.hero(kind, label, value, detail)
         body.place(hero)
         current.water?.let {
-            hero.place(dashboard.meter(kind, it.fraction), top = 12, height = 7)
+            hero.place(dashboard.meter(it.fraction), top = 12, height = 7)
             waterButtons(it)
         }
         current.away?.let { day ->
             val elapsed = day.now - day.start
             if (elapsed > 0) {
                 val fraction = day.periods.sumOf { it.end - it.start }.toFloat() / elapsed
-                hero.place(dashboard.meter(kind, fraction), top = 14, height = 8)
+                hero.place(dashboard.meter(fraction), top = 14, height = 8)
                 hero.place(text("${Math.round(100 * fraction)}% of waking time off screen", 13, muted), top = 8)
             }
         }
@@ -634,7 +634,7 @@ class MainActivity : Activity() {
             FeedSource.entries.sortedByDescending { current.countFor(it.design) }.forEach { source ->
                 val n = current.countFor(source.design)
                 hero.place(text("${source.label}   ${formatLogValue(n)}", 14), top = 10)
-                if (n != null) hero.place(dashboard.meter(kind, n.toFloat() / current.count.coerceAtLeast(1)), top = 4, height = 5)
+                if (n != null) hero.place(dashboard.meter(n.toFloat() / current.count.coerceAtLeast(1)), top = 4, height = 5)
             }
         }
         if (!allowed) {
@@ -1024,7 +1024,7 @@ class MainActivity : Activity() {
                 dashboard.iconResource(feature)) { showDashboard(feature) }
             row.contentDescription = listOfNotNull(feature.title, value, detail).joinToString(", ")
             body.place(row)
-            data.water?.let { body.place(dashboard.meter(feature, it.fraction), height = 5) }
+            data.water?.let { body.place(dashboard.meter(it.fraction), height = 5) }
             if (feature != features.last()) body.divider()
         }
     }

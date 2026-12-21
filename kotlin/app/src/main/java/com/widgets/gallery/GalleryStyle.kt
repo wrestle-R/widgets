@@ -20,14 +20,14 @@ import android.widget.TextView
 internal class GalleryStyle(private val activity: Activity) {
     val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
         Configuration.UI_MODE_NIGHT_YES
-    val background = if (dark) 0xff101214.toInt() else 0xfff5f5f7.toInt()
-    val textColor = if (dark) 0xfff4f5f4.toInt() else 0xff19191c.toInt()
-    val muted = if (dark) 0xffafb7bc.toInt() else 0xff53535a.toInt()
-    val panel = if (dark) 0xff181d20.toInt() else 0xffececef.toInt()
-    val line = if (dark) 0xff363e43.toInt() else 0xffcccdd2.toInt()
-    val accent = if (dark) 0xffe4e4eb.toInt() else 0xff303039.toInt()
-    private val onAccent = if (dark) 0xff19191f.toInt() else 0xfffafafa.toInt()
-    private val selectedFill = if (dark) 0xff2a2a31.toInt() else 0xffe1e1e7.toInt()
+    val background = if (dark) 0xff101010.toInt() else 0xfff5f5f5.toInt()
+    val textColor = if (dark) 0xfff5f5f5.toInt() else 0xff191919.toInt()
+    val muted = if (dark) 0xffb2b2b2.toInt() else 0xff555555.toInt()
+    val panel = if (dark) 0xff1c1c1c.toInt() else 0xffececec.toInt()
+    val line = if (dark) 0xff393939.toInt() else 0xffcecece.toInt()
+    val accent = if (dark) 0xffe6e6e6.toInt() else 0xff303030.toInt()
+    private val onAccent = if (dark) 0xff191919.toInt() else 0xfffafafa.toInt()
+    private val selectedFill = if (dark) 0xff292929.toInt() else 0xffe2e2e2.toInt()
     private val inter = activity.resources.getFont(R.font.inter)
     private val displayTypeface = Typeface.create(inter, 400, false)
     private val mediumTypeface = Typeface.create(inter, 550, false)
