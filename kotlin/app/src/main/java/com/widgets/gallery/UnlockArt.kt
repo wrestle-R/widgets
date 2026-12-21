@@ -110,9 +110,9 @@ internal object UnlockArt {
             val day = reading.away ?: return
             val progress = (day.now - day.start).toFloat() / (day.end - day.start)
             val x = inset + progress * (width - 2 * inset)
-            val y = height * (.81f - .22f * kotlin.math.sin(Math.PI * progress).toFloat())
-            circle(x, y, body*.135f, tint(accent, 55))
-            circle(x, y, body*.096f, tint(accent, 145))
+            val y = height * (if (body < 94f) .12f else .45f)
+            circle(x, y, body*.072f, tint(accent, 55))
+            circle(x, y, body*.047f, tint(accent, 185))
             repeat(3) { layer ->
                 val ridge = Path().apply {
                     moveTo(0f,height)
@@ -135,7 +135,7 @@ internal object UnlockArt {
             }
             val left = body*.095f
             val space = width - 2*left
-            val heading = if (value == "—") reading.label else if (body < 94f && reading.isSleep) "Sleep" else label
+            val heading = if (value == "—") reading.label else if (reading.isSleep) "Sleep" else label
             val limit = if (design.id == "trails") space - .34f * body else space
             lineText(heading, width / 2, height*.19f, body*.115f, limit, ink, center = true)
             number(width / 2, height*.36f, body*.25f, space, center = true)
@@ -246,22 +246,14 @@ internal object UnlockArt {
                     }
                     canvas.restore()
                     val marker = x(day.now)
-                    if (day.periods.isNotEmpty()) round(marker - .65f, height * .44f, marker + .65f, height * .535f, .6f, ink)
+                    if (day.periods.isNotEmpty() && design.id != "horizon") circle(marker, height * .45f, body * .023f, ink)
                 }
                 for (tick in 0..4) {
                     val x = pad + span * tick / 4
-                    round(x - .6f, height * .34f, x + .6f, height * .38f, 0f, tint(ink, 50))
+                    round(x - .6f, height * .34f, x + .6f, height * .38f, 0f, tint(ink, 130))
                 }
-                val cx = width - pad - body * .065f
-                val cy = height * .81f
-                canvas.save()
-                repeat(4) {
-                    round(cx - body * .005f, cy - body * .06f, cx + body * .005f, cy + body * .06f, 0f, accent)
-                    canvas.rotate(45f, cx, cy)
-                }
-                canvas.restore()
             }
-            val available = if (minimal) span else span - body * .17f
+            val available = span
             lineText("Away", width / 2, height * .66f, body * .105f, available, tint(ink, 225), center = true)
             val baseline = height * (if (minimal) .70f else .88f)
             if (day == null) {
@@ -297,7 +289,7 @@ internal object UnlockArt {
             val available = width - 2 * inset - if (wide) mark + inset else 0f
             val middle = inset + available / 2
             val center = if (wide) height * .48f else height * .53f
-            lineText("Sleep estimate", middle, height * .25f, labelSize,
+            lineText(if (!wide && width < 210f) "Sleep" else "Sleep estimate", middle, height * .25f, labelSize,
                 if (wide) available else available - 2 * mark, accent, center = true)
             number(middle, center, body * .29f, available, center = true)
             val periods = reading.sleep?.periods.orEmpty()
@@ -324,7 +316,12 @@ internal object UnlockArt {
                 value == "—" -> if (reading.label.startsWith("Enable")) "Set up" else reading.label
                 reading.isSleep -> "Sleep"
                 reading.isAway -> "Away"
-                reading.isFeed -> if (design.id == "equalizer") "All feeds" else design.title
+                reading.isFeed -> when (design.id) {
+                    "equalizer" -> "All feeds"
+                    "InstagramPosts" -> "IG posts"
+                    "Reddit" -> "Reddit"
+                    else -> design.title
+                }
                 design.id == "terminal" -> "UNLOCKS"
                 else -> "Unlocks"
             }
@@ -344,6 +341,19 @@ internal object UnlockArt {
             val size = if (ring) .31f else if (reading.isSleep || reading.isAway) .29f else .41f
             number(x, y - body * .09f, body * size, band, center = true, mono = mono)
             lineText(label, x, y + body * .24f, min(13f, body * .145f), band, accent, center = true, mono = mono)
+            if (!minimal && value != "—" && maxOf(width, height) >= body * 2.9f) {
+                val detail = when {
+                    reading.isSleep -> reading.sleep?.interval
+                    reading.isAway -> reading.away?.periods?.size?.let { if (it == 1) "1 break" else "$it breaks" }
+                    reading.isFeed -> "Seen today"
+                    mono -> "TODAY"
+                    else -> null
+                }
+                if (detail != null) {
+                    if (tall) lineText(detail, x, y + body * .51f, body * .12f, width * .91f, ink, center = true)
+                    else lineText(detail, x, y + body * .405f, body * .12f, span, ink, center = true)
+                }
+            }
             if (!minimal && tall && design.id == "classic") lock(x - body * .12f, y - body * .66f, body * .24f)
             if (!minimal && design.id == "signal" && tall) chart(inset, width - inset, y + body * .34f, y + body * .70f)
             if (!minimal && design.id == "ticket") perforation(y + body * .11f, inset, width - inset, false)
@@ -366,9 +376,9 @@ internal object UnlockArt {
             val cy = height / 2f
             val radius = body * .37f
             orbitMark(cx, cy, radius)
-            number(cx, cy + if (wide) 0f else -body * .035f, body * .42f, body * .58f, center = true)
+            number(cx, cy + if (wide) 0f else -body * .066f, body * .42f, body * .58f, center = true)
             val labelX = if (wide) width * .58f else cx
-            val labelY = if (wide) cy + 4f else cy + body * .25f
+            val labelY = if (wide) cy + 4f else cy + body * .17f
             readingLabel(labelX, labelY, 10f, if (wide) width * .37f else radius * 1.6f, quiet, !wide)
         }
 
@@ -481,7 +491,7 @@ internal object UnlockArt {
             val fallback = when (reading.label) {
                 "Enable Usage Access" -> "Set up"
                 "Unlock count unavailable" -> "Unavailable"
-                else -> "Today"
+                else -> "Unlocks"
             }
             lineText(reading.label, x, baseline, size, maxWidth, color, center, fallback = fallback)
         }

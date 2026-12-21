@@ -29,6 +29,7 @@ internal class WaterArt(
     private val energy = sin(min(1f, t * 2.5f) * 1.57f) * (1 - t)
     private val base = .91f - fraction * .545f
     private val compact = w < 112 || h < 90
+    private val detailed = b >= 165f
 
     private fun text(label: String, x: Float, y: Float, size: Float, maxWidth: Float, color: Int, center: Boolean = false) {
         p.textSize = size
@@ -49,14 +50,14 @@ internal class WaterArt(
             "waterOrbit" -> orbit()
             else -> minimal()
         }
-        text(if (compact) "Water" else "Today", w * .065f, h * (if (compact) .13f else .095f), b * (if (compact) .10f else .066f), w * .29f, ink)
-        if (!compact) text(water.status, w * .065f, h * .166f, b * .04f, w * .31f, ink)
-        val r = b * .068f
+        text(if (compact) "Water" else "Today", w * .065f, h * (if (!detailed) .13f else .095f), b * (if (compact) .10f else .066f), w * .29f, ink)
+        if (detailed) text(water.status, w * .065f, h * .175f, b * .049f, w * .31f, ink)
+        val r = b * (if (compact) .088f else .068f)
         p.color = ColorUtils.setAlphaComponent(ink, if (water.ml == 0) 13 else 29)
         c.drawCircle(.465f * w, .128f * h, r, p)
         p.color = ColorUtils.setAlphaComponent(ink, if (water.ml == 0) 100 else 255)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = b * .009f
+        p.strokeWidth = b * (if (compact) .015f else .009f)
         p.strokeCap = Paint.Cap.ROUND
         c.save()
         c.translate(.465f * w, .128f * h)
@@ -70,7 +71,7 @@ internal class WaterArt(
         p.style = Paint.Style.FILL
         p.color = ink
         c.drawRoundRect(.56f*w, .062f*h, .94f*w, .194f*h, r, r, p)
-        text(if (compact) "+" else "+ ${water.serving} ml", .75f*w, .127f*h, b * (if (compact) .15f else .057f), .31f*w, paper, true)
+        text(if (compact) "+" else "+ ${water.serving} ml", .75f*w, .127f*h, b * (if (compact) .15f else .067f), .31f*w, paper, true)
         if (pixel && pour?.celebrate == true && t in .36f.. .94f) fish((t - .36f) / .58f)
         c.restore()
     }
@@ -106,7 +107,7 @@ internal class WaterArt(
             val digitsWidth = label.sumOf { p.measureText(it.toString()).toDouble() }.toFloat()
             p.textSize = size * .38f
             val totalWidth = digitsWidth + if (pixel) p.measureText(" L") else 0f
-            val center = if (pixel && !compact) .42f else .5f
+            val center = if (pixel && detailed) .42f else .5f
             var x = (w * center - totalWidth / 2).coerceAtLeast(.025f * w)
             for (char in label + if (pixel) " L" else "") {
                 val small = char == 'L' || char == ' '
@@ -158,7 +159,7 @@ internal class WaterArt(
         p.color = foam
         c.drawPath(path, p)
         p.style = Paint.Style.FILL
-        if (pixel && !compact) for (i in 1..8) {
+        if (pixel && detailed) for (i in 1..8) {
             val y = h * (.91f - .545f * i / 8)
             val submerged = y >= surface(.92f)
             val color = if (submerged) underwater else ink
@@ -171,8 +172,8 @@ internal class WaterArt(
                     p.clearShadowLayer()
                     p.color = paper
                     c.drawRoundRect(.755f*w, y-.032f*b, .895f*w, y+.032f*b, step, step, p)
-                    text("$mark L", .825f*w, y, .046f*b, .123f*w, ink, true)
-                } else text(mark, .825f*w, y, .041f*b, .123f*w, color, true)
+                    text("$mark L", .825f*w, y, .055f*b, .135f*w, ink, true)
+                } else text(mark, .825f*w, y, .052f*b, .135f*w, color, true)
             }
             p.clearShadowLayer()
         }
@@ -238,6 +239,11 @@ internal class WaterArt(
         c.drawArc(w*.5f-r,h*.595f-r,w*.5f+r,h*.595f+r,-90f,360*fraction,false,p)
         p.style = Paint.Style.FILL
         text("$amount ml", w*.5f,h*.595f,b*.12f,b*.45f,ink,true)
+        if (h >= 2.9f * w) text("of ${water.goal} ml", w*.5f, h*.595f + b*.51f, b*.12f, w*.9f, ink, true)
+        if (w >= 2.9f * h) {
+            text("Goal", w*.25f, h*.59f, b*.13f, w*.3f, ink, true)
+            text("${water.goal} ml", w*.75f, h*.59f, b*.13f, w*.3f, ink, true)
+        }
     }
 
     private fun glasses() {
