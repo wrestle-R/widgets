@@ -96,7 +96,6 @@ class MainActivity : Activity() {
                 return
             }
             if (intent.action != TRACKING_STATE_CHANGED) {
-                pour = null
                 UnlockRefresh.enqueue(this@MainActivity, WidgetKind.Water.ids(this@MainActivity))
                 render(preserveScroll = true)
             }
@@ -583,7 +582,7 @@ class MainActivity : Activity() {
         val detail = when {
             current.away?.minutes == 0 -> "No screen-off breaks of a minute yet"
             value == null -> status
-            current.water != null -> "${current.water.status} · Goal ${current.water.goal} ml"
+            current.water != null -> "${current.water.status} · Goal ${formatLogValue(current.water.goal)} ml"
             current.sleep != null -> current.sleep.interval + if (current.label == "Saved estimate")
                 "\nSaved estimate" else "\nEstimated from phone inactivity"
             current.away != null -> {
@@ -600,7 +599,6 @@ class MainActivity : Activity() {
         body.place(hero)
         current.water?.let {
             hero.place(dashboard.meter(kind, it.fraction), top = 12, height = 7)
-            body.place(WaterView(this@MainActivity, it, pour, ::changeWater), top = 8, height = 164)
             waterButtons(it)
         }
         current.away?.let { day ->
@@ -639,7 +637,7 @@ class MainActivity : Activity() {
         }
 
         if (week.count > 0) {
-            body.place(dashboard.week(kind, week) { n ->
+            body.place(dashboard.week(kind, week, current.water?.goal) { n ->
                 if (kind == WidgetKind.Water && n != null) "${formatLogValue(n)} ml" else formatLogValue(n)
             }, top = 14)
         }
@@ -652,7 +650,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun readingValue(data: Reading): String? = data.water?.let { "${it.ml} ml" }
+    private fun readingValue(data: Reading): String? = data.water?.let { "${NumberFormat.getIntegerInstance().format(it.ml)} ml" }
         ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.let(NumberFormat.getIntegerInstance()::format)
 
     private val logDateFormat get() = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
@@ -969,10 +967,9 @@ class MainActivity : Activity() {
     private val strips = mutableMapOf<WidgetKind, Int>()
     private var gallery = false
     private val offsets = IntArray(2)
-    private var pour: Pour? = null
 
     private fun changeWater(undo: Boolean) {
-        pour = Drinks.change(this, undo)?.takeIf { android.animation.ValueAnimator.areAnimatorsEnabled() }
+        Drinks.change(this, undo)
         render(preserveScroll = true)
     }
 

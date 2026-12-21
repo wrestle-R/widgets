@@ -47,7 +47,7 @@ internal class DashboardViews(private val context: Context, private val ui: Gall
     }
 
     fun tile(kind: WidgetKind, value: String?, detail: String, wide: Boolean, data: Reading, action: () -> Unit) = with(ui) {
-        val inset = dp(if (wide) 17 else 13)
+        val inset = dp(if (value == null) 12 else if (wide) 17 else 13)
         val content = column().apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             place(title(kind, kind.title, true))
@@ -71,7 +71,7 @@ internal class DashboardViews(private val context: Context, private val ui: Gall
         }
         column().apply {
             identify(this, "row:${kind.title}")
-            minimumHeight = dp(if (wide) 114 else 124)
+            minimumHeight = dp(if (value == null) 76 else if (wide) 114 else 124)
             setPadding(inset, inset, inset, inset)
             background = RippleDrawable(ColorStateList.valueOf(0x23696969), shape(surface(kind), 22), null)
             place(content)
@@ -99,7 +99,7 @@ internal class DashboardViews(private val context: Context, private val ui: Gall
         }
     }
 
-    fun week(kind: WidgetKind, summary: DashboardWeek, format: (Int?) -> String) = with(ui) {
+    fun week(kind: WidgetKind, summary: DashboardWeek, goal: Int?, format: (Int?) -> String) = with(ui) {
         val dates = summary.days.map { it.date }
         val values = summary.days.map { it.value }
         val date = DateTimeFormatter.ofPattern("EEE, d MMM")
@@ -107,7 +107,7 @@ internal class DashboardViews(private val context: Context, private val ui: Gall
             isAccessibilityHeading = false
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val chart = HistoryChart(context, ink(kind), muted, line).apply {
+        val chart = HistoryChart(context, ink(kind), muted, line, goal).apply {
             if (kind == WidgetKind.Sleep || kind == WidgetKind.Away) formatAxis = { minutes ->
                 "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
             }
@@ -128,6 +128,7 @@ internal class DashboardViews(private val context: Context, private val ui: Gall
                 "Average ${format(summary.average)} across ${summary.count} days\nHigh of ${format(peak.value)} on ${peak.date.format(date)}"
                 else "1 day recorded"
             place(text(insight, 14, muted), top = 5)
+            if (goal != null) place(text("Dashed line · Current goal ${format(goal)}", 13, ink(kind)), top = 6)
             place(chart, height = 140, top = 8)
             place(result, top = 10)
             if (summary.count < 7) place(text("Dashes mark missing days. Dots are zero.", 12, muted), top = 5)

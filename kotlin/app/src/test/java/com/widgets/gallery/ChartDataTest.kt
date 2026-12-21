@@ -11,6 +11,12 @@ class ChartDataTest {
         assertEquals(listOf(100, null, null, null, 0, null, 9), weeklyUnlocks(day, saved, 9))
     }
 
+    @Test fun waterScaleIncludesTheGoalAndAmountsBeyondIt() {
+        assertEquals(2000, chartPeak(listOf(null, 1250), 2000))
+        assertEquals(2250, chartPeak(listOf(2250, 1250), 2000))
+        assertEquals(1250, chartPeak(listOf(null, 1250), null))
+    }
+
     @Test fun barsAreProportionalAndZeroIsNotAPositiveBar() {
         assertEquals(0f, chartFraction(0, 100))
         assertEquals(.02f, chartFraction(2, 100))

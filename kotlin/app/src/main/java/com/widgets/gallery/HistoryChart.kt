@@ -18,6 +18,7 @@ internal class HistoryChart(
     private val ink: Int,
     private val muted: Int,
     private val selection: Int,
+    private val goal: Int? = null,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var values = emptyList<Int?>()
@@ -37,7 +38,7 @@ internal class HistoryChart(
         this.values = values
         this.dates = dates
         this.selected = selected
-        peak = (values.filterNotNull().maxOrNull() ?: 0).coerceAtLeast(1)
+        peak = chartPeak(values, goal)
         invalidate()
     }
 
@@ -61,6 +62,13 @@ internal class HistoryChart(
             paint.textAlign = Paint.Align.RIGHT
             val label = formatAxis(tick)
             canvas.drawText(label, left - 8 * pixel, y - (metrics.ascent + metrics.descent) / 2, paint)
+        }
+        if (goal != null) {
+            val y = floor - chartHeight * goal / peak
+            paint.color = ink
+            paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(5 * pixel, 4 * pixel), 0f)
+            canvas.drawLine(left, y, right, y, paint)
+            paint.pathEffect = null
         }
         paint.color = selection
         // Mark selection below its date so the highlight cannot be mistaken for a value bar.

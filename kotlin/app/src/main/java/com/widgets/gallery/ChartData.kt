@@ -6,6 +6,9 @@ import java.time.LocalDate
 internal fun weeklyUnlocks(day: LocalDate, recorded: Map<LocalDate, Int>, current: Int): List<Int?> =
     (6 downTo 0).map { offset -> if (offset == 0) current else recorded[day.minusDays(offset.toLong())] }
 
+internal fun chartPeak(values: List<Int?>, goal: Int?) =
+    maxOf(1, goal ?: 0, values.filterNotNull().maxOrNull() ?: 0)
+
 internal fun chartFraction(value: Int?, peak: Int): Float? =
     value?.coerceAtLeast(0)?.toFloat()?.div(peak.coerceAtLeast(1))
 

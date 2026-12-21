@@ -33,11 +33,11 @@ class CompactActivityTest {
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             refresh(activity)
-            assertFalse(views(activity.window.decorView).any { it is WaterView })
             assertEquals(null, find(activity, "+ 250 ml"))
             assertEquals(null, find(activity, "Undo"))
             click(activity, "Water Drink,")
             assertNotNull(find(activity, "Last 7 days"))
+            assertEquals(1, views(activity.window.decorView).count { it is TextView && it.text.toString() == "+ 250 ml" })
             click(activity, "+ 250 ml")
             assertEquals(250, Drinks.today(activity).ml)
             click(activity, "Undo")
