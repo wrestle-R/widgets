@@ -70,6 +70,29 @@ class CompactActivityTest {
         }
     }
 
+    @Test fun dashboardShowsHistoryBeforeSetupAndDropsPermissionPromptOnResume() {
+        val context = RuntimeEnvironment.getApplication()
+        val ops = shadowOf(context.getSystemService(AppOpsManager::class.java))
+        fun mode(value: Int) = ops.setMode(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName, value)
+        mode(AppOpsManager.MODE_IGNORED)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            refresh(activity)
+            assertEquals(null, find(activity, "Edit dashboard"))
+            click(activity, "Sleep,")
+            assertNotNull(find(activity, "Open Usage Access"))
+            assertNotNull(find(activity, "Allow Usage Access for Widgets to estimate sleep."))
+            assertNotNull(find(activity, "Last 7 days"))
+            assertTrue(views(activity.window.decorView).any { it is HistoryChart })
+            controller.pause()
+            mode(AppOpsManager.MODE_ALLOWED)
+            controller.resume()
+            assertEquals(null, find(activity, "Open Usage Access"))
+            assertEquals(null, find(activity, "Allow Usage Access for Widgets to estimate sleep."))
+            assertNotNull(find(activity, "Add widget"))
+        }
+    }
+
     @Test fun missingAccessLeadsFromTheLogDirectlyToAndroidSettings() {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context.getSystemService(AppOpsManager::class.java)).setMode(
@@ -79,6 +102,7 @@ class CompactActivityTest {
             val activity = controller.get()
             refresh(activity)
             click(activity, "App Unlocks,")
+            click(activity, "Tracking options")
             click(activity, "Log")
             assertNotNull(find(activity, "No readings yet"))
             assertFalse(views(activity.window.decorView).any { it is HistoryChart })
@@ -95,7 +119,8 @@ class CompactActivityTest {
             val activity = controller.get()
             refresh(activity)
             click(activity, "App Unlocks,")
-            click(activity, "Log,")
+            click(activity, "Tracking options")
+            click(activity, "Log")
             val root = layout(activity)
             val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
             fun row(offset: Long, value: String) = find(activity, "${today.minusDays(offset).format(formatter)}, $value")
@@ -142,7 +167,8 @@ class CompactActivityTest {
             assertNotNull(find(activity, "Background opacity"))
             click(activity, "Back to Sleep")
             assertNotNull(find(activity, "Sleep schedule"))
-            assertNotNull(find(activity, "Log"))
+            assertEquals(null, find(activity, "Log"))
+            assertTrue(views(activity.window.decorView).any { it is HistoryChart })
         }
     }
 

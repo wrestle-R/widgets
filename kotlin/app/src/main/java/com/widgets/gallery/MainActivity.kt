@@ -89,6 +89,10 @@ class MainActivity : Activity() {
     private var restoredScroll: Int? = null
     private val launcherConfig get() = entryMode == AppEntryMode.LauncherConfig
     private val liveUnlockPermission = 86
+    private val updatePermission = 87
+    private val updateListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == UpdateChecks.available && screen == Screen.Home) render(preserveScroll = true)
+    }
     private val trackingObserver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == WIDGET_PIN_CONFIRMED) {
@@ -106,6 +110,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        UpdateChecks.prefs(this).registerOnSharedPreferenceChangeListener(updateListener)
         val filter = IntentFilter(TRACKING_STATE_CHANGED).apply {
             addAction(WIDGET_PIN_CONFIRMED)
             addAction(Intent.ACTION_DATE_CHANGED)
@@ -116,6 +121,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        UpdateChecks.prefs(this).unregisterOnSharedPreferenceChangeListener(updateListener)
         unregisterReceiver(trackingObserver)
         super.onStop()
     }
@@ -218,6 +224,11 @@ class MainActivity : Activity() {
         if (LiveUnlockService.running && !Readings.hasUsageAccess(this)) LiveUnlockService.stop(this)
         LiveUnlockService.ensureStarted(this)
         UnlockRefresh.schedule(this)
+        UpdateChecks.schedule(this)
+        if (intent.action == UpdateChecks.open && !widgetEntry) {
+            intent.action = Intent.ACTION_MAIN
+            updates.check()
+        }
         refreshHistory()
         render(preserveScroll = true)
     }
@@ -241,6 +252,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == updatePermission) {
+            UpdateChecks.notifyIfNeeded(this)
+            render(preserveScroll = true)
+            return
+        }
         if (requestCode == liveUnlockPermission && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             enableLiveUnlocks()
         } else if (requestCode == liveUnlockPermission) {
@@ -470,6 +486,10 @@ class MainActivity : Activity() {
         super.onNewIntent(newIntent)
         discardPrompt?.dismiss()
         discardPrompt = null
+        if (newIntent.action == UpdateChecks.open) {
+            updates.check()
+            return
+        }
         if (newIntent.action == Intent.ACTION_MAIN) {
             if (widgetEntry) confirmLeaving {
                 intent = newIntent
@@ -580,6 +600,7 @@ class MainActivity : Activity() {
         val value = readingValue(current)
         val status = emptyReadingLabel(kind)
         val detail = when {
+            !allowed && value == null -> null
             current.away?.minutes == 0 -> "No screen-off breaks of a minute yet"
             value == null -> status
             current.water != null -> "${current.water.status} · Goal ${formatLogValue(current.water.goal)} ml"
@@ -636,18 +657,13 @@ class MainActivity : Activity() {
             body.place(text("An estimate appears after a night of phone inactivity.", 14, muted), top = 6)
         }
 
-        if (week.count > 0) {
-            body.place(dashboard.week(kind, week, current.water?.goal) { n ->
-                if (kind == WidgetKind.Water && n != null) "${formatLogValue(n)} ml" else formatLogValue(n)
-            }, top = 14)
-        }
-        body.place(actionRow(logLabel(), if (log.latest == null) null else "Daily readings") { openLog(log) }, top = 10)
-        body.divider()
+        body.place(dashboard.week(kind, week, current.water?.goal) { n ->
+            if (kind == WidgetKind.Water && n != null) "${formatLogValue(n)} ml" else formatLogValue(n)
+        }, top = 14)
         val count = kind.ids(this@MainActivity).size
-        val widgets = if (count == 0) "Add widget" else "Home screen widgets"
-        body.place(actionRow(widgets, if (count == 0) null else resources.getQuantityString(R.plurals.placed_widgets, count, count)) {
-            if (count == 0) startNewWidget() else navigate(Screen.Widgets)
-        })
+        if (count > 0) body.place(actionRow("Home screen widgets",
+            resources.getQuantityString(R.plurals.placed_widgets, count, count)) { navigate(Screen.Widgets) }, top = 8)
+        footer.place(button("Add widget", primary = true) { startNewWidget() })
     }
 
     private fun readingValue(data: Reading): String? = data.water?.let { "${NumberFormat.getIntegerInstance().format(it.ml)} ml" }
@@ -805,6 +821,8 @@ class MainActivity : Activity() {
     }
 
     private fun renderFeatureSettings() = with(ui) {
+        body.place(actionRow(logLabel()) { openLog(activityLog()) })
+        body.divider()
         if (kind == WidgetKind.Water) {
             val water = Drinks.today(this@MainActivity)
             fun option(title: String, values: List<Int>, value: Int, goal: Boolean) {
@@ -888,6 +906,18 @@ class MainActivity : Activity() {
         })
         body.divider()
         body.place(actionRow("Check for updates", "Widgets ${updates.version}") { updates.check() })
+        if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) {
+            body.place(actionRow("Enable update notifications") {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                    (!UpdateChecks.prefs(this@MainActivity).getBoolean("requested", false) ||
+                        shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+                    UpdateChecks.prefs(this@MainActivity).edit().putBoolean("requested", true).apply()
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), updatePermission)
+                } else openAndroidSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName), "Open notification settings for Widgets.")
+            })
+        }
     }
 
     private fun showLogChart(log: ActivityLog) = with(ui) {
@@ -978,10 +1008,9 @@ class MainActivity : Activity() {
             button("Undo") { changeWater(true) }.apply { isEnabled = water.ml > 0 })), top = 6)
     }
 
-    private fun dashboardTiles(features: List<WidgetKind>) = with(ui) {
+    private fun dashboardRows(features: List<WidgetKind>) = with(ui) {
         val large = resources.configuration.fontScale > 1.3f
-        val compact = large || resources.configuration.screenWidthDp < 350 || resources.configuration.screenHeightDp < 680
-        fun tile(feature: WidgetKind, wide: Boolean): View {
+        features.forEach { feature ->
             val data = currentReading(feature)
             val value = readingValue(data)
             val detail = when {
@@ -989,31 +1018,14 @@ class MainActivity : Activity() {
                 value == null -> emptyReadingLabel(feature)
                 data.water != null -> data.water.status
                 data.sleep != null -> "Night ending ${wakeDate(data.sleep).format(DateTimeFormatter.ofPattern("d MMM"))}"
-                feature == WidgetKind.Feed -> if (data.label == "Tracking off") data.label else "Items seen today"
-                feature == WidgetKind.Unlocks -> history.firstOrNull { it.date == LocalDate.now().minusDays(1) }?.unlocks
-                    ?.let { "Yesterday · $it" } ?: "Unlocks today"
                 else -> data.label
             }
-            if (compact) return listRow(feature.title, if (large && value == null) null else detail, value) {
-                showDashboard(feature)
-            }.apply { contentDescription = listOfNotNull(feature.title, value, detail).joinToString(", ") }
-            return dashboard.tile(feature, value, detail, wide, data) { showDashboard(feature) }
-        }
-        if (compact) {
-            features.forEach { body.place(tile(it, true), top = 6) }
-        } else {
-            val first = features.size % 2
-            if (first == 1) body.place(tile(features.first(), true), top = 12)
-            features.drop(first).chunked(2).forEach { pair ->
-                body.place(LinearLayout(this@MainActivity).apply {
-                    isBaselineAligned = false
-                    pair.forEachIndexed { index, feature ->
-                        addView(tile(feature, false), LinearLayout.LayoutParams(0, -1, 1f).apply {
-                            if (index > 0) marginStart = dp(10)
-                        })
-                    }
-                }, top = 10)
-            }
+            val row = listRow(feature.title, if (large && value == null) null else detail, value,
+                dashboard.iconResource(feature)) { showDashboard(feature) }
+            row.contentDescription = listOfNotNull(feature.title, value, detail).joinToString(", ")
+            body.place(row)
+            data.water?.let { body.place(dashboard.meter(feature, it.fraction), height = 5) }
+            if (feature != features.last()) body.divider()
         }
     }
 
@@ -1026,14 +1038,18 @@ class MainActivity : Activity() {
                 render()
             }
         }))
+        UpdateChecks.pending(this@MainActivity)?.let { tag ->
+            body.place(button("Update to Widgets ${tag.removePrefix("v")}", primary = true) { updates.check() }, top = 10)
+        }
         val prefs = getSharedPreferences("dashboard", MODE_PRIVATE)
-        val order = prefs.getString("order", null)?.split(",")?.mapNotNull { name ->
+        val saved = prefs.getString("order", null)?.split(",")?.mapNotNull { name ->
             WidgetKind.entries.find { it.name == name }
-        } ?: listOf(WidgetKind.Unlocks, WidgetKind.Sleep, WidgetKind.Away, WidgetKind.Feed, WidgetKind.Water)
+        }.orEmpty()
+        val order = (saved + listOf(WidgetKind.Unlocks, WidgetKind.Sleep, WidgetKind.Away, WidgetKind.Feed, WidgetKind.Water)).distinct()
         if (!gallery) {
             body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted), top = 16)
             if (readingError) body.place(actionRow("Couldn't refresh readings", "Try again") { retryReadings() })
-            dashboardTiles(order.filter { prefs.getBoolean(it.name, true) })
+            dashboardRows(order)
         } else body.place(text("Choose a design to customize. Sample readings shown.", 14, muted), top = 14)
         for (feature in order) {
             if (gallery) {
@@ -1066,19 +1082,6 @@ class MainActivity : Activity() {
                 })
             }
         }
-        if (!gallery) body.place(actionRow("Edit dashboard") {
-            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Edit dashboard")
-                .setItems(order.map { it.title }.toTypedArray()) { _, index ->
-                    val item = order[index]
-                    val visible = prefs.getBoolean(item.name, true)
-                    showPicker(AlertDialog.Builder(this@MainActivity).setTitle(item.title)
-                        .setItems(arrayOf(if (visible) "Hide" else "Show", "Move to top")) { _, action ->
-                            if (action == 0) prefs.edit().putBoolean(item.name, !visible).apply()
-                            else prefs.edit().putString("order", (listOf(item) + (order - item)).joinToString(",") { it.name }).apply()
-                            render()
-                        })
-                })
-        })
     }
 
     override fun onDestroy() {
@@ -1442,7 +1445,7 @@ class MainActivity : Activity() {
         openAndroidSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Open Android Accessibility, choose Widgets, then turn on Feed Activity.")
     }
 
-    private fun sample(kind: WidgetKind): Reading {
+    internal fun sample(kind: WidgetKind): Reading {
         if (kind == WidgetKind.Water) return Water(1250).reading()
         if (kind == WidgetKind.Feed) return Reading(43, listOf(14, 9, 8, 5, 7), "Today", isFeed = true)
         if (kind == WidgetKind.Unlocks) return Reading.sample

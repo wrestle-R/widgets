@@ -33,6 +33,7 @@ internal class UpdatePrompt(
         if (dialog?.isShowing == true || apk != null) return
         run("Checking for updates", "Looking for the latest Widgets release.",
             task = { _, _ -> AppUpdates.latest(version) }) { release ->
+            UpdateChecks.record(activity, release?.tag)
             if (release == null) {
                 dialog = show(builder("You're up to date").setMessage("Widgets $version is installed.")
                     .setPositiveButton("Close", null))

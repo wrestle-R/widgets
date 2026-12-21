@@ -5,7 +5,7 @@ import androidx.core.graphics.ColorUtils
 import java.util.Locale
 import kotlin.math.*
 
-// Both the live view and launcher draw in the same coordinate space.
+// Keep drawn actions aligned with water_widget.xml at every aspect ratio.
 // The top quarter is reserved for the two independent RemoteViews hit targets.
 internal class WaterArt(
     private val c: Canvas, private val w: Float, private val h: Float,
@@ -49,7 +49,7 @@ internal class WaterArt(
             "waterOrbit" -> orbit()
             else -> minimal()
         }
-        text("Today", w * .065f, h * (if (compact) .13f else .095f), b * .066f, w * .29f, ink)
+        text(if (compact) "Water" else "Today", w * .065f, h * (if (compact) .13f else .095f), b * (if (compact) .10f else .066f), w * .29f, ink)
         if (!compact) text(water.status, w * .065f, h * .166f, b * .04f, w * .31f, ink)
         val r = b * .068f
         p.color = ColorUtils.setAlphaComponent(ink, if (water.ml == 0) 13 else 29)
@@ -70,7 +70,7 @@ internal class WaterArt(
         p.style = Paint.Style.FILL
         p.color = ink
         c.drawRoundRect(.56f*w, .062f*h, .94f*w, .194f*h, r, r, p)
-        text("+ ${water.serving} ml", .75f*w, .127f*h, b*.057f, .31f*w, paper, true)
+        text(if (compact) "+" else "+ ${water.serving} ml", .75f*w, .127f*h, b * (if (compact) .15f else .057f), .31f*w, paper, true)
         if (pixel && pour?.celebrate == true && t in .36f.. .94f) fish((t - .36f) / .58f)
         c.restore()
     }
@@ -103,7 +103,11 @@ internal class WaterArt(
             p.typeface = Typeface.create(Typeface.DEFAULT, 950, false)
             p.textAlign = Paint.Align.LEFT
             p.color = color
-            var x = .07f * w
+            val digitsWidth = label.sumOf { p.measureText(it.toString()).toDouble() }.toFloat()
+            p.textSize = size * .38f
+            val totalWidth = digitsWidth + if (pixel) p.measureText(" L") else 0f
+            val center = if (pixel && !compact) .42f else .5f
+            var x = (w * center - totalWidth / 2).coerceAtLeast(.025f * w)
             for (char in label + if (pixel) " L" else "") {
                 val small = char == 'L' || char == ' '
                 p.textSize = if (small) size * .38f else size
@@ -215,12 +219,12 @@ internal class WaterArt(
     }
 
     private fun minimal() {
-        text("$amount ml", .07f*w, .535f*h, .29f*b, .86f*w, ink)
+        text("$amount ml", .5f*w, .535f*h, .29f*b, .86f*w, ink, true)
         p.color = ColorUtils.setAlphaComponent(ink, 45)
         c.drawRoundRect(.07f*w,.76f*h,.93f*w,.79f*h,b,b,p)
         p.color = ink
         c.drawRoundRect(.07f*w,.76f*h,(.07f+.86f*fraction)*w,.79f*h,b,b,p)
-        text("of ${water.goal} ml", .07f*w, .88f*h, .067f*b, .86f*w, ink)
+        if (!compact) text("of ${water.goal} ml", .5f*w, .88f*h, .067f*b, .86f*w, ink, true)
     }
 
     private fun orbit() {
@@ -244,7 +248,8 @@ internal class WaterArt(
         val dy = h*.48f/rows
         val s = min(dx,dy)*.8f
         repeat(n) { i ->
-            val x = w*.06f + (i%cols+.5f)*dx
+            val rowSize = min(cols, n - i / cols * cols)
+            val x = (w - rowSize * dx) / 2 + (i%cols+.5f)*dx
             val y = h*.26f + (i/cols+.5f)*dy
             val capacity = min(water.serving,water.goal-i*water.serving)
             val fill = ((amount-i*water.serving).toFloat()/capacity).coerceIn(0f,1f)
@@ -260,6 +265,6 @@ internal class WaterArt(
             c.drawRect(x-s,y+s*(.5f-fill),x+s,y+s,p)
             c.restore()
         }
-        text("$amount / ${water.goal} ml",w*.5f,h*.85f,b*.106f,w*.85f,ink,true)
+        text(if (compact) "$amount ml" else "$amount / ${water.goal} ml",w*.5f,h*.85f,b*.106f,w*.85f,ink,true)
     }
 }

@@ -64,12 +64,12 @@ internal object UnlockArt {
             canvas.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, width, height), radius, radius, Path.Direction.CW) })
             if (!minimal) drawPattern()
             when {
+                minimal || body < 94f -> compact()
                 design.id in listOf("city", "trails", "equalizer") -> scene()
                 design.id == "horizon" -> { landscape(); away() }
                 reading.isFeed -> feed()
                 design.id == "away" -> away()
                 design.id == "sleep" -> sleep()
-                minimal || body < 88f -> compact()
                 design.id == "orbit" -> orbit()
                 design.id == "signal" -> signal()
                 design.id == "ticket" -> ticket()
@@ -135,8 +135,10 @@ internal object UnlockArt {
             }
             val left = body*.095f
             val space = width - 2*left
-            lineText(if (value == "—") reading.label else label, left, height*.19f, body*.1f, space, ink)
-            number(left, height*.36f, body*.24f, space)
+            val heading = if (value == "—") reading.label else if (body < 94f && reading.isSleep) "Sleep" else label
+            val limit = if (design.id == "trails") space - .34f * body else space
+            lineText(heading, width / 2, height*.19f, body*.115f, limit, ink, center = true)
+            number(width / 2, height*.36f, body*.25f, space, center = true)
             if (design.id == "trails") {
                 val x = width-left-body*.09f
                 circle(x,height*.19f,body*.081f,accent)
@@ -202,11 +204,11 @@ internal object UnlockArt {
         private fun feed() {
             val space = width - 2 * inset
             val labelSize = (body * .14f).coerceIn(6f, 14f)
-            lineText(design.title, inset, height * .25f, labelSize, space, accent)
-            number(inset, height * .51f, body * .43f, space)
+            lineText(design.title, width / 2, height * .23f, labelSize, space, accent, center = true)
+            number(width / 2, height * .49f, body * .39f, space, center = true)
             val source = FeedSource.entries.firstOrNull { it.name == design.id }
             val label = if (reading.label == "Tracking off") reading.label else "Seen today"
-            lineText(label, inset, height * .77f, labelSize, space, ink)
+            lineText(label, width / 2, height * .79f, labelSize, space, ink, center = true)
             if (minimal) return
             val totals = reading.buckets
             val sum = totals.filterNotNull().sum()
@@ -260,17 +262,18 @@ internal object UnlockArt {
                 canvas.restore()
             }
             val available = if (minimal) span else span - body * .17f
-            lineText("Away", pad, height * (if (minimal) .39f else .68f), body * .105f, available, tint(ink, 225))
+            lineText("Away", width / 2, height * .66f, body * .105f, available, tint(ink, 225), center = true)
             val baseline = height * (if (minimal) .70f else .88f)
             if (day == null) {
-                lineText(reading.label, pad, baseline, body * .115f, available, ink)
+                lineText(reading.label, width / 2, baseline, body * .115f, available, ink, center = true)
             } else if (day.minutes > 0) {
                 paint.typeface = Typeface.SERIF
                 paint.textSize = body * (if (minimal) .26f else .18f)
                 paint.color = ink
                 val measured = paint.measureText(value)
                 if (measured > available) paint.textSize *= available / measured
-                canvas.drawText(value, pad, baseline, paint)
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText(value, width / 2, baseline, paint)
             }
         }
 
@@ -291,16 +294,17 @@ internal object UnlockArt {
                 close()
             }
             if (!minimal) canvas.drawPath(moon, paint)
-            val available = width - 2 * inset - if (wide && !minimal) mark + inset else 0f
+            val available = width - 2 * inset - if (wide) mark + inset else 0f
+            val middle = inset + available / 2
             val center = if (wide) height * .48f else height * .53f
-            lineText(if (wide || body >= 88f) "Sleep estimate" else "Sleep", inset, height * .26f, labelSize,
-                if (wide) available else available - mark, accent)
-            number(inset, center, body * .29f, available)
+            lineText("Sleep estimate", middle, height * .25f, labelSize,
+                if (wide) available else available - 2 * mark, accent, center = true)
+            number(middle, center, body * .29f, available, center = true)
             val periods = reading.sleep?.periods.orEmpty()
             if (periods.size > 1 && (wide || body >= 88f)) {
                 periods.take(3).forEachIndexed { index, period ->
                     val baseline = height * .70f + index * labelSize * 1.2f
-                    if (baseline <= height - 3f) lineText(period.interval, inset, baseline, labelSize * .88f, available, quiet)
+                    if (baseline <= height - 3f) lineText(period.interval, middle, baseline, labelSize * .88f, available, quiet, center = true)
                 }
             } else {
                 val label = when {
@@ -310,106 +314,56 @@ internal object UnlockArt {
                     reading.label == "Enable Usage Access" -> "Set up"
                     else -> reading.label
                 }
-                lineText(label, inset, height * .84f, labelSize * .88f, available, quiet)
+                lineText(label, middle, height * .84f, labelSize * .88f, available, quiet, center = true)
             }
         }
 
+        // Keep the primary reading and its identity together even on 1×4 and 4×1.
         private fun compact() {
-            val artWidth = min(width, body * 2.4f)
-            val artHeight = min(height, body * 1.6f)
-            val left = (width - artWidth) / 2f
-            val top = (height - artHeight) / 2f
-            val centerX = width / 2f
-            val labelSize = (body * .15f).coerceIn(6f, 11f)
-            val shortLabel = if (reading.count == null) "Set up" else "Unlocks"
-            val textWidth = artWidth - 2f * inset
-            if (wide) {
-                compactWide(left, artWidth, labelSize, shortLabel)
+            val label = when {
+                value == "—" -> if (reading.label.startsWith("Enable")) "Set up" else reading.label
+                reading.isSleep -> "Sleep"
+                reading.isAway -> "Away"
+                reading.isFeed -> if (design.id == "equalizer") "All feeds" else design.title
+                design.id == "terminal" -> "UNLOCKS"
+                else -> "Unlocks"
+            }
+            val x = width / 2
+            val y = height / 2
+            val mono = design.id == "terminal"
+            val span = width - inset * 2
+            val ring = design.id == "orbit"
+            val illustrated = design.id in listOf("city", "trails", "equalizer")
+            if (illustrated && !minimal) {
+                scene()
                 return
             }
-            when (design.id) {
-                "orbit" -> {
-                    val centerY = top + artHeight * .44f
-                    orbitMark(centerX, centerY, body * .31f)
-                    number(centerX, centerY, body * .40f, body * .51f, center = true)
-                    lineText(shortLabel, centerX, top + artHeight * .88f, labelSize, textWidth, quiet, center = true)
-                }
-                "signal" -> {
-                    number(inset, top + artHeight * .27f, body * .44f, textWidth)
-                    lineText(shortLabel, inset, top + artHeight * .51f, labelSize, textWidth, quiet)
-                    chart(inset, width - inset, top + artHeight * .61f, top + artHeight * .95f)
-                }
-                "ticket" -> {
-                    round(0f, 0f, maxOf(2f, body * .045f), height, 1f, accent)
-                    perforation(top + artHeight * .66f, inset, width - inset, vertical = false)
-                    number(inset, top + artHeight * .38f, body * .5f, textWidth)
-                    lineText(shortLabel, inset, top + artHeight * .87f, labelSize, textWidth, quiet)
-                }
-                "terminal" -> {
-                    lineText("UNLOCKS", inset, top + artHeight * .25f, labelSize, textWidth, accent, mono = true)
-                    number(inset, top + artHeight * .51f, body * .44f, textWidth, mono = true)
-                    val baseline = top + artHeight * .84f
-                    val label = if (reading.count == null) "SET UP" else "TODAY"
-                    lineText(label, inset, baseline, labelSize * .85f, textWidth - 5f, quiet, mono = true)
-                    val cursor = body * .09f
-                    round(width - inset - cursor, baseline - cursor, width - inset, baseline, 1f, accent)
-                }
-                else -> {
-                    lock(inset, top + artHeight * .10f, body * .23f)
-                    number(inset, top + artHeight * .53f, body * .46f, textWidth)
-                    lineText(shortLabel, inset, top + artHeight * .85f, labelSize, textWidth, quiet)
-                }
-            }
-        }
-
-        private fun compactWide(left: Float, artWidth: Float, labelSize: Float, label: String) {
-            val x = left + inset
-            val middle = left + artWidth * .52f
-            val right = left + artWidth - inset
-            val terminal = design.id == "terminal"
-            if (design.id == "orbit") {
-                val center = left + artWidth * .28f
-                orbitMark(center, height / 2f, body * .34f)
-                number(center, height / 2f, body * .42f, body * .55f, center = true)
-                lineText(label, middle, height * .56f, labelSize, right - middle, quiet)
-                return
-            }
-            number(x, height * .41f, body * .48f, middle - x - 3f, mono = terminal)
-            lineText(label, x, height * .79f, labelSize, middle - x - 3f, quiet, mono = terminal)
-            when (design.id) {
-                "signal" -> chart(middle, right, height * .27f, height * .75f)
-                "ticket" -> {
-                    round(0f, 0f, maxOf(2f, body * .045f), height, 1f, accent)
-                    perforation(middle, inset, height - inset, vertical = true)
-                    val today = if (reading.count == null) "" else "Today"
-                    lineText(today, middle + inset / 2f, height * .56f, labelSize, right - middle - inset / 2f, accent)
-                }
-                "terminal" -> {
-                    val cursor = body * .13f
-                    round(right - cursor, height * .64f - cursor, right, height * .64f, 1f, accent)
-                }
-                else -> {
-                    val mark = body * .38f
-                    lock((middle + right - mark) / 2f, (height - mark) / 2f, mark)
-                }
-            }
+            if (design.id == "horizon" && !minimal) landscape()
+            if (ring) orbitMark(x, y, body * .40f)
+            val band = if (ring) body * .56f else span
+            val size = if (ring) .31f else if (reading.isSleep || reading.isAway) .29f else .41f
+            number(x, y - body * .09f, body * size, band, center = true, mono = mono)
+            lineText(label, x, y + body * .24f, min(13f, body * .145f), band, accent, center = true, mono = mono)
+            if (!minimal && tall && design.id == "classic") lock(x - body * .12f, y - body * .66f, body * .24f)
+            if (!minimal && design.id == "signal" && tall) chart(inset, width - inset, y + body * .34f, y + body * .70f)
+            if (!minimal && design.id == "ticket") perforation(y + body * .11f, inset, width - inset, false)
         }
 
         private fun classic() {
             val iconSize = min(25f, body * .2f)
-            lock(inset, inset, iconSize)
-            val x = inset
+            lock((width - iconSize) / 2, inset, iconSize)
+            val x = width / 2
             val bottom = height - inset
             val labelSize = min(12f, body * .14f)
             val numberTop = inset + iconSize + 3f
             val numberBottom = bottom - labelSize - 3f
-            number(x, (numberTop + numberBottom) / 2f, min(body * .49f, numberBottom - numberTop), width - 2 * inset)
-            readingLabel(x, bottom, labelSize, width - 2 * inset, quiet)
+            number(x, (numberTop + numberBottom) / 2f, min(body * .49f, numberBottom - numberTop), width - 2 * inset, center = true)
+            readingLabel(x, bottom, labelSize, width - 2 * inset, quiet, center = true)
         }
 
         private fun orbit() {
             val cx = if (wide) width * .31f else width / 2f
-            val cy = if (tall) height * .42f else height / 2f
+            val cy = height / 2f
             val radius = body * .37f
             orbitMark(cx, cy, radius)
             number(cx, cy + if (wide) 0f else -body * .035f, body * .42f, body * .58f, center = true)
@@ -423,15 +377,15 @@ internal object UnlockArt {
             val plotLeft = if (wide) width * .51f else inset
             val plotBottom = height - inset - if (wide) 0f else 6f
             val plotTop = if (wide) inset else height * if (tall) .58f else .61f
-            val numberX = inset
+            val numberX = if (wide) width * .26f else width / 2
             val labelSize = 10f
             val labelGap = 4f
             val readingBottom = if (wide) height - inset else plotTop - 5f
             val numberSize = min(body * .42f, readingBottom - inset - labelSize - labelGap)
             val readingTop = (inset + readingBottom - numberSize - labelSize - labelGap) / 2f
             val available = if (wide) width * .46f - inset else width - 2 * inset
-            number(numberX, readingTop + numberSize / 2f, numberSize, available)
-            readingLabel(numberX, readingTop + numberSize + labelGap + labelSize, labelSize, available, quiet)
+            number(numberX, readingTop + numberSize / 2f, numberSize, available, center = true)
+            readingLabel(numberX, readingTop + numberSize + labelGap + labelSize, labelSize, available, quiet, center = true)
             chart(plotLeft, plotRight, plotTop, plotBottom)
         }
 
@@ -439,20 +393,20 @@ internal object UnlockArt {
             val split = if (wide) width * .68f else height * .72f
             round(0f, 0f, 4f, height, 2f, accent)
             perforation(split, inset, (if (wide) height else width) - inset, vertical = wide)
-            number(inset, height * if (wide) .54f else .39f, body * .57f,
-                if (wide) split - 2 * inset else width - 2 * inset)
-            readingLabel(if (wide) split + inset / 2 else inset,
+            number(if (wide) split / 2 else width / 2, height * if (wide) .54f else .39f, body * .57f,
+                if (wide) split - 2 * inset else width - 2 * inset, center = true)
+            readingLabel(if (wide) (split + width) / 2 else width / 2,
                 if (wide) height * .61f else height - inset, 11f,
-                if (wide) width - split - inset else width - 2 * inset, accent)
+                if (wide) width - split - inset else width - 2 * inset, accent, center = true)
         }
 
         private fun terminal() {
             val labelSize = min(11f, body * .13f)
-            lineText("UNLOCKS", inset, inset + labelSize, labelSize, width - 2 * inset, accent, mono = true)
+            lineText("UNLOCKS", width / 2, inset + labelSize, labelSize, width - 2 * inset, accent, center = true, mono = true)
             val centerY = if (tall) height * .58f else height * .53f
-            number(inset, centerY, body * .45f, width - 2 * inset, mono = true)
+            number(width / 2, centerY, body * .45f, width - 2 * inset, center = true, mono = true)
             val label = if (reading.count == null) "SET UP" else "TODAY"
-            lineText(label, inset, height - inset, labelSize, width - 2 * inset - 8f, quiet, mono = true)
+            lineText(label, width / 2, height - inset, labelSize, width - 2 * inset - 8f, quiet, center = true, mono = true)
             round(width - inset - 5f, height - inset - 7f, width - inset, height - inset, 1f, accent)
         }
 

@@ -344,7 +344,7 @@ internal object UnlockRefresh {
     @Suppress("DEPRECATION")
     private fun sizes(options: Bundle): List<SizeF> =
         options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
-            .orEmpty().filter { it.width > 0 && it.height > 0 }.distinct().take(8)
+            .orEmpty().filter { it.width > 0 && it.height > 0 }.distinct().take(16)
 }
 
 class UnlockRefreshJob : JobService() {
@@ -380,6 +380,7 @@ class UnlockDateReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED -> Unit
             else -> return
         }
+        UpdateChecks.schedule(context)
         LiveUnlockService.ensureStarted(context)
         val pending = goAsync()
         UnlockRefresh.schedule(context)
