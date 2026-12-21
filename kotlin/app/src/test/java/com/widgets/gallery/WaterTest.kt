@@ -24,6 +24,16 @@ class WaterTest {
         assertNull(Drinks.change(context, true, day))
     }
 
+    @Test fun retargetsFromTheDisplayedLevelWithoutChangingTheLedger() {
+        val first = Drinks.change(context, false, day)!!
+        val next = Drinks.change(context, false, day)!!
+        assertEquals(first.level(0f), next.level(0f), 0.01f)
+        val undo = Drinks.change(context, true, day)!!
+        assertEquals(next.level(0f), undo.level(0f), 0.01f)
+        assertEquals(250f, undo.level(1f), 0.01f)
+        assertEquals(250, Drinks.today(context, day).ml)
+    }
+
     @Test fun midnightStartsEmptyWithoutLosingYesterday() {
         val tomorrow = day.plusDays(1)
         repeat(7) { Drinks.change(context, false, day) }

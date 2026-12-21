@@ -15,16 +15,15 @@ internal class WaterArt(
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
     private val b = min(w, h)
     private val pixel = id == "ocean"
-    private val classic = pixel && style.color == WidgetColor.Neutral && style.custom == null
-    private val paper = if (classic) if (style.light) 0xfffff7df.toInt() else 0xfff6df48.toInt() else style.background
+    private val classic = pixel && style.light && style.color == WidgetColor.Neutral && style.custom == null
+    private val paper = if (classic) 0xfff6df48.toInt() else style.background
     private val ink = if (classic) 0xff0b2156.toInt() else style.ink
-    private val sea = if (classic && !style.light) 0xff204fba.toInt() else if (style.darkInk) 0xff0564be.toInt() else 0xff1169f5.toInt()
+    private val sea = if (classic) 0xff204fba.toInt() else if (style.darkInk) 0xff0564be.toInt() else 0xff1169f5.toInt()
     private val foam = if (style.darkInk || classic) Color.WHITE else 0xff75f8ff.toInt()
-    private val underwater = if (classic && !style.light) paper else Color.WHITE
+    private val underwater = if (classic) paper else Color.WHITE
     private val t = pour?.progress() ?: 1f
     private val drain = pour?.undo == true
-    private val u = ((t - if (drain) 0f else .09f) * 3.8f).coerceIn(0f, 1f)
-    private val amount = ((pour?.before?.ml ?: water.ml) * (1 - u) + water.ml * u).roundToInt()
+    private val amount = pour?.level(t)?.roundToInt() ?: water.ml
     private val fraction = (amount.toFloat() / water.goal).coerceAtMost(1f)
     private val phase = t * 18f
     private val energy = sin(min(1f, t * 2.5f) * 1.57f) * (1 - t)
@@ -112,8 +111,12 @@ internal class WaterArt(
                 val y = surface((x + dx*.5f) / w).coerceIn(.31f*h, .885f*h)
                 c.save()
                 c.rotate(energy * 19 * sin(x / w * 8 - phase), x + dx*.5f, y)
+                if (color == underwater) {
+                    p.setShadowLayer(b * .012f, 0f, 0f, 0xff061b57.toInt())
+                }
                 c.drawText(char.toString(), x, y + size * .35f, p)
                 c.restore()
+                p.clearShadowLayer()
                 x += dx
             }
             p.typeface = Typeface.DEFAULT_BOLD
@@ -121,7 +124,7 @@ internal class WaterArt(
         digits(ink)
         c.save()
         c.clipPath(path)
-        val palette = intArrayOf(0xff81dffc.toInt(), sea, 0xff153995.toInt(), 0xff0b1c4c.toInt())
+        val palette = intArrayOf(if (classic) 0xff4799e3.toInt() else 0xff81dffc.toInt(), sea, 0xff153995.toInt(), 0xff0b1c4c.toInt())
         val top = h * base
         val depth = max(.15f*h, h - top)
         if (pixel) {
@@ -153,13 +156,16 @@ internal class WaterArt(
         p.style = Paint.Style.FILL
         if (pixel && !compact) for (i in 1..8) {
             val y = h * (.91f - .545f * i / 8)
-            val color = if (y >= surface(.92f)) Color.WHITE else ink
+            val submerged = y >= surface(.92f)
+            val color = if (submerged) underwater else ink
+            if (submerged) p.setShadowLayer(b * .012f, 0f, 0f, 0xff061b57.toInt())
             p.color = color
             c.drawRect(w * (if (i%2 == 0) .897f else .923f), y-step*.35f, w*.96f, y+step*.35f, p)
             if (i%2 == 0) {
                 val mark = (water.goal * i / 8000.0).toString().removeSuffix(".0")
                 text(if (i == 8) "$mark L" else mark, .825f*w, y, .041f*b, .123f*w, color, true)
             }
+            p.clearShadowLayer()
         }
         if (pixel && !drain && t < .32f) {
             val end = surface(.75f)

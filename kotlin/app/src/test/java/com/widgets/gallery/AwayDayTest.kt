@@ -46,6 +46,15 @@ class AwayDayTest {
         assertEquals("0h 0m", awayDay(date, zone, time(12), night, null, sequenceOf(on(9)))!!.duration)
     }
 
+    @Test fun keepsZeroForHistoryAndOnlyLabelsMeaningfulDurations() {
+        fun interval(seconds: Int) = awayDay(date, zone, time(12), night, null,
+            sequenceOf(off(9), SleepEvent(time(9) + seconds * 1000L, SleepSignal.ScreenOn)))!!
+        assertEquals(0, interval(59).minutes)
+        assertEquals(null, interval(59).visibleDuration)
+        assertEquals("1m", interval(60).visibleDuration)
+        assertEquals("42m", interval(42 * 60).visibleDuration)
+    }
+
     @Test fun ignoresIndividualPeriodsUnderOneMinute() {
         val events = sequenceOf(off(8), SleepEvent(time(8) + 35_000, SleepSignal.ScreenOn),
             off(9), SleepEvent(time(9) + 35_000, SleepSignal.ScreenOn))

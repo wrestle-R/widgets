@@ -8,7 +8,8 @@ internal data class AwayPeriod(val start: Long, val end: Long)
 
 internal data class AwayDay(val start: Long, val end: Long, val now: Long, val periods: List<AwayPeriod>, val scheduled: Boolean = false) {
     val minutes = (periods.sumOf { it.end - it.start } / 60_000).toInt()
-    val duration get() = "${minutes / 60}h ${minutes % 60}m"
+    val duration get() = if (minutes in 1..59) "${minutes}m" else "${minutes / 60}h ${minutes % 60}m"
+    val visibleDuration get() = duration.takeIf { minutes > 0 }
 }
 
 // Only count observed screen-off intervals within Sleep's waking window.

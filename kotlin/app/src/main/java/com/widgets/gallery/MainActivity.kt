@@ -94,6 +94,11 @@ class MainActivity : Activity() {
                 checkPinResult()
                 return
             }
+            if (intent.action != TRACKING_STATE_CHANGED) {
+                pour = null
+                UnlockRefresh.enqueue(this@MainActivity, WidgetKind.Water.ids(this@MainActivity))
+                render(preserveScroll = true)
+            }
             refreshHistory()
             if (screen == Screen.FeatureSettings || screen == Screen.Dashboard || screen == Screen.Home) render(preserveScroll = true)
         }
@@ -101,7 +106,12 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        val filter = IntentFilter(TRACKING_STATE_CHANGED).apply { addAction(WIDGET_PIN_CONFIRMED) }
+        val filter = IntentFilter(TRACKING_STATE_CHANGED).apply {
+            addAction(WIDGET_PIN_CONFIRMED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+        }
         androidx.core.content.ContextCompat.registerReceiver(this, trackingObserver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
@@ -132,6 +142,8 @@ class MainActivity : Activity() {
         pinPending = savedInstanceState?.getBoolean("pinPending") ?: false
         pinAwaitingReturn = savedInstanceState?.getBoolean("pinAwaitingReturn") ?: false
         newWidgetBase = savedInstanceState?.getBundle("newWidgetBase")?.let(::readAppearance)
+        savedInstanceState?.getIntArray("tabOffsets")?.copyInto(offsets)
+        WidgetKind.entries.forEach { strips[it] = savedInstanceState?.getInt("strip.$it") ?: 0 }
         gallery = savedInstanceState?.getBoolean("gallery") ?: false
         restoredScroll = savedInstanceState?.getInt("scrollY")
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
@@ -287,6 +299,8 @@ class MainActivity : Activity() {
         outState.putInt("historyRange", historyRange)
         outState.putInt("selectedDayOffset", selectedDayOffset)
         outState.putBoolean("showChart", showChart)
+        outState.putIntArray("tabOffsets", offsets)
+        strips.forEach { (feature, x) -> outState.putInt("strip.$feature", x) }
         outState.putBoolean("gallery", gallery)
         outState.putInt("scrollY", restoredScroll ?: scroll.scrollY)
         outState.putInt("selectedId", selectedId)
@@ -572,10 +586,10 @@ class MainActivity : Activity() {
             WidgetKind.Sleep -> current.sleep?.let { "Night ending ${wakeDate(it).format(logDateFormat)}" } ?: "Estimated sleep"
             WidgetKind.Feed -> "Items seen today"
         }
-        val value = current.away?.duration ?: current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
+        val value = current.away?.visibleDuration ?: current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
         val status = emptyReadingLabel(kind)
         body.place(text(label, 14, muted))
-        if (value != null || allowed) {
+        if (value != null || (allowed && current.away == null)) {
             body.place(text(value ?: status, if (value != null) 34 else 20, heading = true).apply {
                 fontFeatureSettings = "tnum"
                 if (value != null) letterSpacing = 0f
@@ -610,7 +624,7 @@ class MainActivity : Activity() {
         } else if (readingError || (value == null && !loadingReadings && status == "Reading unavailable")) {
             if (value != null) body.place(text("Couldn't refresh. Showing the last reading.", 14, muted), top = 6)
             body.place(button("Try again") { retryReadings() }, top = 8)
-        } else if (kind == WidgetKind.Away && value == null && !loadingReadings) {
+        } else if (kind == WidgetKind.Away && current.away == null && !loadingReadings) {
             body.place(text("Away starts at your estimated wake-up time or your scheduled wake-up if no estimate is available.", 14, muted), top = 6)
         } else if (kind == WidgetKind.Sleep && value == null && !loadingReadings) {
             body.place(text("An estimate appears after a night of phone inactivity.", 14, muted), top = 6)
@@ -770,7 +784,7 @@ class MainActivity : Activity() {
     private fun startNewWidget(designId: String = "") {
         resetEditorSession()
         selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
-        newWidgetBase = Appearance(light = !ui.dark, design = kind.design(this, designId).id)
+        newWidgetBase = Appearance(light = kind == WidgetKind.Water || !ui.dark, design = kind.design(this, designId).id)
         columns = if (kind == WidgetKind.Away) 4 else 2
         rows = 2
         navigate(Screen.Preview)
@@ -998,7 +1012,7 @@ class MainActivity : Activity() {
                 }, top = 10)
                 val strip = LinearLayout(this@MainActivity)
                 feature.designs(this@MainActivity).forEach { design ->
-                    val style = Appearance(light = !dark, design = design.id)
+                    val style = Appearance(light = feature == WidgetKind.Water || !dark, design = design.id)
                     val wide = feature == WidgetKind.Away
                     val width = if (wide) 248 else 138
                     val tile = LinearLayout(this@MainActivity).apply {
@@ -1013,13 +1027,14 @@ class MainActivity : Activity() {
                     strip.addView(tile, LinearLayout.LayoutParams(dp(width), -2).apply { marginEnd = dp(12) })
                 }
                 body.place(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                    setPadding(0, 0, 0, dp(8))
                     addView(strip)
                     post { scrollTo(strips[feature] ?: 0, 0) }
                     setOnScrollChangeListener { _, x, _, _, _ -> strips[feature] = x }
                 })
             } else if (prefs.getBoolean(feature.name, true)) {
                 val data = currentReading(feature)
-                val value = data.water?.let { "${it.ml} ml" } ?: data.away?.duration ?: data.sleep?.duration ?: data.count?.toString()
+                val value = data.water?.let { "${it.ml} ml" } ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.toString()
                 val icon = when (feature) {
                     WidgetKind.Water -> R.drawable.ic_water
                     WidgetKind.Sleep -> R.drawable.ic_moon
@@ -1027,7 +1042,7 @@ class MainActivity : Activity() {
                     WidgetKind.Feed -> R.drawable.ic_panels_top_left
                     WidgetKind.Unlocks -> R.drawable.ic_lock_keyhole
                 }
-                val detail = if (value == null) emptyReadingLabel(feature) else data.label
+                val detail = if (value == null && data.away == null) emptyReadingLabel(feature) else data.label
                 val large = resources.configuration.fontScale > 1.3f
                 val row = listRow(feature.title, if (large && value == null) null else detail,
                     value, icon) { showDashboard(feature) }
@@ -1143,10 +1158,12 @@ class MainActivity : Activity() {
             headerRegion.place(stage, height = stageHeight())
         } else body.place(stage, top = 8, height = stageHeight())
         body.place(sampleNote, top = 6)
+        var previewReading = currentReading(kind)
         updateEditorReading = {
             val actual = currentReading(kind)
             val useSample = actual.count == null && actual.sleep == null && actual.away == null
-            updatePreview(preview, draft ?: baseline, previewSize, if (useSample) sample(kind) else actual)
+            previewReading = if (useSample) sample(kind) else actual
+            updatePreview(preview, draft ?: baseline, previewSize, previewReading)
             val note = when {
                 useSample -> "Sample reading"
                 readingError -> "Last reading. Refresh unavailable."
@@ -1187,7 +1204,10 @@ class MainActivity : Activity() {
                 contentDescription = color.title
                 isSelected = active
                 setTextColor(choice.ink)
-                backgroundTintList = ColorStateList.valueOf(choice.background)
+                backgroundTintList = null
+                background = shape(if (appearance.design == "ocean" && appearance.light && color == WidgetColor.Neutral)
+                    0xfff6df48.toInt() else choice.background, 14, if (active) accent else line)
+                if (appearance.design == "ocean" && appearance.light && color == WidgetColor.Neutral) setTextColor(android.graphics.Color.BLACK)
             }
         }), top = 6)
         body.place(equalRow(listOf(button(if (appearance.custom != null) "✓ Custom" else "Custom", quiet = true) {
@@ -1205,7 +1225,7 @@ class MainActivity : Activity() {
                     bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                         override fun onProgressChanged(view: SeekBar, value: Int, fromUser: Boolean) {
                             swatch.setBackgroundColor(picked())
-                            updatePreview(preview, (draft ?: appearance).copy(custom = picked()), previewSize, currentReading(kind))
+                            updatePreview(preview, (draft ?: appearance).copy(custom = picked()), previewSize, previewReading)
                         }
                         override fun onStartTrackingTouch(view: SeekBar) = Unit
                         override fun onStopTrackingTouch(view: SeekBar) = Unit

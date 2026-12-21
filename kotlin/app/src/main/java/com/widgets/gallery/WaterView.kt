@@ -36,7 +36,7 @@ internal class WaterView(context: Context, private val water: Water, private val
     override fun onDraw(canvas: Canvas) {
         val size = minOf(width, height).toFloat()
         canvas.translate((width-size)/2, 0f)
-        WaterArt(canvas, size, size, "ocean", water, Appearance(), pour).draw()
+        WaterArt(canvas, size, size, "ocean", water, Appearance(light = true), pour).draw()
         if (pour != null && pour.progress() < 1f) postInvalidateOnAnimation()
     }
 }

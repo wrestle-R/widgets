@@ -244,7 +244,7 @@ internal object UnlockArt {
                     }
                     canvas.restore()
                     val marker = x(day.now)
-                    round(marker - .65f, height * .44f, marker + .65f, height * .535f, .6f, ink)
+                    if (day.periods.isNotEmpty()) round(marker - .65f, height * .44f, marker + .65f, height * .535f, .6f, ink)
                 }
                 for (tick in 0..4) {
                     val x = pad + span * tick / 4
@@ -264,7 +264,7 @@ internal object UnlockArt {
             val baseline = height * (if (minimal) .70f else .88f)
             if (day == null) {
                 lineText(reading.label, pad, baseline, body * .115f, available, ink)
-            } else {
+            } else if (day.minutes > 0) {
                 paint.typeface = Typeface.SERIF
                 paint.textSize = body * (if (minimal) .26f else .18f)
                 paint.color = ink

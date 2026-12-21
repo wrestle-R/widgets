@@ -23,10 +23,15 @@ internal data class Water(val ml: Int, val goal: Int = 2000, val serving: Int = 
     fun reading() = Reading(ml, emptyList(), status, water = this)
 }
 
-internal data class Pour(val before: Water, val after: Water, val started: Long = SystemClock.uptimeMillis()) {
+internal data class Pour(val before: Water, val after: Water, val started: Long = SystemClock.uptimeMillis(),
+                         val fromMl: Float = before.ml.toFloat()) {
     val undo = after.ml < before.ml
     val celebrate = before.ml < after.goal && after.ml >= after.goal
     val duration = if (celebrate) 3000 else if (undo) 1750 else 2350
+    fun level(t: Float): Float {
+        val u = ((t - if (undo) 0f else .09f) * 3.8f).coerceIn(0f, 1f)
+        return fromMl + (after.ml - fromMl) * u
+    }
     fun progress() = ((SystemClock.uptimeMillis() - started) / duration.toFloat()).coerceIn(0f, 1f)
 }
 
@@ -57,6 +62,7 @@ internal object Drinks {
         UnlockRefresh.enqueue(context, WidgetKind.Water.ids(context))
     }
 
+    private var active: Pair<LocalDate, Pour>? = null
     private val version = AtomicLong()
 
     @Synchronized fun change(context: Context, undo: Boolean, date: LocalDate = LocalDate.now(),
@@ -73,7 +79,10 @@ internal object Drinks {
         val edit = settings.edit().putString(key, list.joinToString(","))
         trimHistoryKeys(settings.all.keys, date, "day.").forEach(edit::remove)
         edit.apply()
-        val pour = Pour(before, before.copy(ml = list.sum()))
+        val previous = active?.takeIf { it.first == date && it.second.after == before }?.second
+        val from = previous?.level(previous.progress()) ?: before.ml.toFloat()
+        val pour = Pour(before, before.copy(ml = list.sum()), fromMl = from)
+        active = date to pour
         val token = version.incrementAndGet()
         val ids = WidgetKind.Water.ids(context)
         // Only the latest tap owns the animation. Always finish the receiver with a fresh static frame.

@@ -61,7 +61,7 @@ internal data class Reading(
 ) {
     val value: String get() = away?.duration ?: sleep?.duration ?: count?.toString() ?: "—"
     val accessibilityLabel: String
-        get() = if (water != null) "Water Drink. ${water.ml} of ${water.goal} ml. $label" else if (isAway) "Away. $value. $label" else if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
+        get() = if (water != null) "Water Drink. ${water.ml} of ${water.goal} ml. $label" else if (isAway && away?.minutes == 0) "Away. No qualifying periods. $label" else if (isAway) "Away. $value. $label" else if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
             ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today. Past seven days, oldest first: ${buckets.joinToString { it?.toString() ?: "no data" }}"
 
     companion object {
@@ -239,6 +239,16 @@ internal object UnlockRefresh {
     private val executor = Executors.newSingleThreadScheduledExecutor()
 
     fun schedule(context: Context) {
+        if (WidgetKind.Water.ids(context).isNotEmpty()) {
+            // DATE_CHANGED delivery is restricted on some Android versions. Use an inexact
+            // non-waking alarm as a fallback without requesting exact alarm access.
+            val midnight = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()
+            val tick = PendingIntent.getBroadcast(context, 0,
+                Intent(context, UnlockDateReceiver::class.java).setAction(Intent.ACTION_DATE_CHANGED),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            context.getSystemService(android.app.AlarmManager::class.java)
+                .set(android.app.AlarmManager.RTC, midnight.toEpochMilli(), tick)
+        }
         val scheduler = context.getSystemService(JobScheduler::class.java)
         if (scheduler.getPendingJob(JOB_ID) == null && (ids(context).isNotEmpty() || Readings.hasUsageAccess(context))) {
             scheduler.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, UnlockRefreshJob::class.java))
