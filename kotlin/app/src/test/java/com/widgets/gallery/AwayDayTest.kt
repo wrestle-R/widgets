@@ -20,6 +20,7 @@ class AwayDayTest {
             sequenceOf(off(-1), on(3), off(3), on(4), off(5), on(7), off(9), off(10), on(11), off(13)))!!
         assertEquals(listOf(AwayPeriod(time(9), time(11)), AwayPeriod(time(13), time(14))), day.periods)
         assertEquals("3h 0m", day.duration)
+        assertEquals(time(7), day.start)
     }
 
     @Test fun rejectsStaleOrFutureWakeTimes() {
@@ -45,9 +46,9 @@ class AwayDayTest {
         assertEquals("0h 0m", awayDay(date, zone, time(12), night, null, sequenceOf(on(9)))!!.duration)
     }
 
-    @Test fun sumsPartialMinutesBeforeRounding() {
+    @Test fun ignoresIndividualPeriodsUnderOneMinute() {
         val events = sequenceOf(off(8), SleepEvent(time(8) + 35_000, SleepSignal.ScreenOn),
             off(9), SleepEvent(time(9) + 35_000, SleepSignal.ScreenOn))
-        assertEquals(1, awayDay(date, zone, time(12), night, null, events)!!.minutes)
+        assertEquals(0, awayDay(date, zone, time(12), night, null, events)!!.minutes)
     }
 }
