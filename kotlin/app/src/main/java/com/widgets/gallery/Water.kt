@@ -1,0 +1,110 @@
+package com.widgets.gallery
+
+import android.animation.ValueAnimator
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.widget.RemoteViews
+import java.time.LocalDate
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+
+internal data class Water(val ml: Int, val goal: Int = 2000, val serving: Int = 250) {
+    val fraction get() = (ml.toFloat() / goal).coerceIn(0f, 1f)
+    val remaining get() = (goal - ml + serving - 1) / serving
+    val status get() = when {
+        ml >= goal -> "Goal reached"
+        remaining == 1 -> "1 glass to go"
+        else -> "$remaining glasses to go"
+    }
+    val litres get() = String.format(Locale.US, "%.2f", ml / 1000.0)
+    fun reading() = Reading(ml, emptyList(), status, water = this)
+}
+
+internal data class Pour(val before: Water, val after: Water, val started: Long = SystemClock.uptimeMillis()) {
+    val undo = after.ml < before.ml
+    val celebrate = before.ml < after.goal && after.ml >= after.goal
+    val duration = if (celebrate) 3000 else if (undo) 1750 else 2350
+    fun progress() = ((SystemClock.uptimeMillis() - started) / duration.toFloat()).coerceIn(0f, 1f)
+}
+
+// Store the actual servings. Changing the next glass size must never rewrite a previous drink.
+internal object Drinks {
+    val goals = listOf(1000, 1500, 2000, 2500, 3000, 3500, 4000)
+    val servings = listOf(100, 150, 200, 250, 300, 350, 500)
+    private fun prefs(context: Context) = context.getSharedPreferences("water", Context.MODE_PRIVATE)
+    private fun amounts(value: String?) = value.orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+    fun today(context: Context, date: LocalDate = LocalDate.now()): Water {
+        val settings = prefs(context)
+        return Water(amounts(settings.getString("day.$date", null)).sum(),
+            settings.getInt("goal", 2000), settings.getInt("serving", 250))
+    }
+
+    fun log(context: Context, date: LocalDate): ActivityLog {
+        val saved = prefs(context).all
+        return ActivityLog(historyDates(date, HISTORY_DAYS).map { day ->
+            val entries = saved["day.$day"] as? String
+            LogDay(day, entries?.let { amounts(it).sum() } ?: if (day == date) 0 else null)
+        })
+    }
+
+    @Synchronized fun configure(context: Context, goal: Int, serving: Int) {
+        require(goal in goals && serving in servings)
+        prefs(context).edit().putInt("goal", goal).putInt("serving", serving).apply()
+        version.incrementAndGet()
+        UnlockRefresh.enqueue(context, WidgetKind.Water.ids(context))
+    }
+
+    private val version = AtomicLong()
+
+    @Synchronized fun change(context: Context, undo: Boolean, date: LocalDate = LocalDate.now(),
+                             complete: () -> Unit = {}): Pour? {
+        val before = today(context, date)
+        if (undo && before.ml == 0) {
+            complete()
+            return null
+        }
+        val settings = prefs(context)
+        val key = "day.$date"
+        val list = amounts(settings.getString(key, null)).toMutableList()
+        if (undo) list.removeAt(list.lastIndex) else list.add(before.serving)
+        val edit = settings.edit().putString(key, list.joinToString(","))
+        trimHistoryKeys(settings.all.keys, date, "day.").forEach(edit::remove)
+        edit.apply()
+        val pour = Pour(before, before.copy(ml = list.sum()))
+        val token = version.incrementAndGet()
+        val ids = WidgetKind.Water.ids(context)
+        // Only the latest tap owns the animation. Always finish the receiver with a fresh static frame.
+        if (ids.isNotEmpty() && ValueAnimator.areAnimatorsEnabled()) {
+            for (delay in 0 until pour.duration step 145) {
+                UnlockRefresh.waterFrame(context, ids, pour, delay.toLong()) { token == version.get() }
+            }
+            UnlockRefresh.enqueue(context, ids, pour.duration.toLong()) { complete() }
+        } else if (ids.isNotEmpty()) UnlockRefresh.enqueue(context, ids) { complete() } else complete()
+        return pour
+    }
+}
+
+class WaterAction : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ADD && intent.action != UNDO) return
+        val pending = goAsync()
+        Drinks.change(context, intent.action == UNDO) { pending?.finish() }
+    }
+
+    companion object {
+        private const val ADD = "com.widgets.gallery.ADD_DRINK"
+        private const val UNDO = "com.widgets.gallery.UNDO_DRINK"
+        internal fun bind(context: Context, views: RemoteViews, water: Water) {
+            fun action(name: String) = PendingIntent.getBroadcast(context, 0,
+                Intent(context, WaterAction::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)
+            views.setOnClickPendingIntent(R.id.add_drink, action(ADD))
+            views.setOnClickPendingIntent(R.id.undo_drink, action(UNDO))
+            views.setContentDescription(R.id.add_drink, "Add ${water.serving} ml")
+            views.setContentDescription(R.id.undo_drink, "Undo last drink")
+            views.setBoolean(R.id.undo_drink, "setEnabled", water.ml > 0)
+        }
+    }
+}

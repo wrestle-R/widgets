@@ -29,9 +29,9 @@ class AwayDayTest {
         assertNull(awayDay(date, zone, time(6), night, null, emptySequence()))
     }
 
-    @Test fun nextBedtimeCorrectsYesterdayAndMidnightCapsTheDay() {
+    @Test fun usesScheduleUntilTheNextActualBedtime() {
         val events = sequenceOf(off(20), on(31))
-        assertEquals(240, awayDay(date, zone, time(32), night, null, events)!!.minutes)
+        assertEquals(180, awayDay(date, zone, time(32), night, null, events)!!.minutes)
         val next = SleepEstimate(time(22), time(31))
         assertEquals(120, awayDay(date, zone, time(32), night, next, events)!!.minutes)
     }
@@ -50,5 +50,19 @@ class AwayDayTest {
         val events = sequenceOf(off(8), SleepEvent(time(8) + 35_000, SleepSignal.ScreenOn),
             off(9), SleepEvent(time(9) + 35_000, SleepSignal.ScreenOn))
         assertEquals(0, awayDay(date, zone, time(12), night, null, events)!!.minutes)
+    }
+
+    @Test fun fallbackUsesLocalHoursAndKeepsExactlyOneMinute() {
+        val dst = LocalDate.of(2026, 3, 8)
+        val ny = ZoneId.of("America/New_York")
+        fun local(hour: Int) = dst.atTime(hour, 0).atZone(ny).toInstant().toEpochMilli()
+        val schedule = SleepSchedule(java.time.LocalTime.of(1, 0), java.time.LocalTime.of(6, 0))
+        val day = awayDay(dst, ny, local(10), null, null, sequenceOf(
+            SleepEvent(local(6), SleepSignal.ScreenOff),
+            SleepEvent(local(6)+60000, SleepSignal.ScreenOn)), schedule)!!
+        assertEquals(local(6), day.start)
+        assertEquals(dst.plusDays(1).atStartOfDay(ny).toInstant().toEpochMilli(), day.end)
+        assertEquals(1, day.minutes)
+        assertNull(awayDay(dst, ny, local(5), null, null, emptySequence(), schedule))
     }
 }

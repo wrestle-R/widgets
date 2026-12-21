@@ -20,7 +20,13 @@ internal data class Appearance(
     val design: String = "classic",
     val color: WidgetColor = WidgetColor.Neutral,
     val minimal: Boolean = false,
+    val custom: Int? = null,
 ) {
+    val background get() = custom ?: if (light) color.light else color.dark
+    val darkInk get() = android.graphics.Color.luminance(background) > .179f
+    val ink get() = if (custom == null) {
+        if (light) 0xff1b1b20.toInt() else 0xfff7f7fa.toInt()
+    } else if (darkInk) android.graphics.Color.BLACK else android.graphics.Color.WHITE
     val alpha: Int get() = (opacity * 255 / 100f).roundToInt()
 }
 
@@ -39,6 +45,7 @@ internal object WidgetAppearance {
             prefs.getString("design.$id", "classic").orEmpty(),
             WidgetColor.fromId(prefs.getString("color.$id", null)),
             prefs.getBoolean("minimal.$id", false),
+            prefs.getInt("custom.$id", 0).takeUnless { it == 0 },
         )
     }
 
@@ -50,6 +57,7 @@ internal object WidgetAppearance {
             .putString("design.$id", appearance.design)
             .putString("color.$id", appearance.color.name)
             .putBoolean("minimal.$id", appearance.minimal)
+            .putInt("custom.$id", appearance.custom ?: 0)
             .apply()
         UnlockRefresh.enqueue(context, intArrayOf(id)) { complete() }
         return true
@@ -57,7 +65,7 @@ internal object WidgetAppearance {
 
     fun remove(context: Context, ids: IntArray) {
         val editor = prefs(context).edit()
-        ids.forEach { id -> editor.remove(id.toString()).remove("light.$id").remove("design.$id").remove("color.$id").remove("minimal.$id") }
+        ids.forEach { id -> editor.remove(id.toString()).remove("light.$id").remove("design.$id").remove("color.$id").remove("minimal.$id").remove("custom.$id") }
         editor.apply()
     }
 }

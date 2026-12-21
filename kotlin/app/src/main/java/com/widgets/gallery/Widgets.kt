@@ -57,11 +57,11 @@ internal data class Reading(
     val count: Int?, val buckets: List<Int?>, val label: String,
     val dailyUnlocks: Map<LocalDate, Int> = emptyMap(),
     val sleep: SleepEstimate? = null, val isSleep: Boolean = false, val isFeed: Boolean = false,
-    val away: AwayDay? = null, val isAway: Boolean = false,
+    val water: Water? = null, val away: AwayDay? = null, val isAway: Boolean = false,
 ) {
     val value: String get() = away?.duration ?: sleep?.duration ?: count?.toString() ?: "—"
     val accessibilityLabel: String
-        get() = if (isAway) "Away. $value. $label" else if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
+        get() = if (water != null) "Water Drink. ${water.ml} of ${water.goal} ml. $label" else if (isAway) "Away. $value. $label" else if (isFeed) "${count ?: "—"} feed items. $label" else if (isSleep) sleep?.let { "Sleep estimate: ${it.duration}, ${it.interval}" }
             ?: "Sleep. $label" else if (count == null) "Phone unlocks. $label" else "$count phone unlocks today. Past seven days, oldest first: ${buckets.joinToString { it?.toString() ?: "no data" }}"
 
     companion object {
@@ -137,6 +137,7 @@ internal const val EXTRA_MINIMAL = "minimal"
 internal const val EXTRA_PIN_TOKEN = "pin_token"
 internal const val WIDGET_PIN_CONFIRMED = "com.widgets.gallery.WIDGET_PIN_CONFIRMED"
 
+class WaterWidget : GalleryWidget()
 class UnlocksWidget : GalleryWidget()
 class AwayWidget : GalleryWidget()
 class SleepWidget : GalleryWidget()
@@ -152,7 +153,8 @@ abstract class GalleryWidget : AppWidgetProvider() {
             val saved = WidgetAppearance.save(context, id,
                 Appearance(light = intent.getBooleanExtra(EXTRA_LIGHT, false), design = design.id,
                     opacity = intent.getIntExtra(EXTRA_OPACITY, 100).coerceIn(0, 100),
-                    color = WidgetColor.fromId(intent.getStringExtra(EXTRA_COLOR)), minimal = intent.getBooleanExtra(EXTRA_MINIMAL, false)),
+                    color = WidgetColor.fromId(intent.getStringExtra(EXTRA_COLOR)), minimal = intent.getBooleanExtra(EXTRA_MINIMAL, false),
+                    custom = intent.getIntExtra("custom", 0).takeUnless { it == 0 }),
             ) { pending.finish() }
             if (saved) {
                 // Appearance is already saved; acknowledge before queued history/bitmap work finishes.
@@ -197,20 +199,29 @@ internal enum class WidgetKind(val title: String, val provider: Class<out Galler
     Unlocks("App Unlocks", UnlocksWidget::class.java),
     Away("Away", AwayWidget::class.java),
     Sleep("Sleep", SleepWidget::class.java),
-    Feed("Feed Activity", FeedWidget::class.java);
+    Feed("Feed Activity", FeedWidget::class.java),
+    Water("Water Drink", WaterWidget::class.java);
 
     fun component(context: Context) = ComponentName(context, provider)
     fun ids(context: Context): IntArray = AppWidgetManager.getInstance(context).getAppWidgetIds(component(context))
-    fun design(context: Context, id: String): Design =
-        when (this) {
-            Away -> awayDesign
-            Sleep -> sleepDesign
-            Feed -> FeedReadings.designs.firstOrNull { it.id == id } ?: FeedReadings.combined
-            Unlocks -> Catalog.design(context, id)
+    fun designs(context: Context): List<Design> = when (this) {
+        Away -> listOf(awayDesign, Design("horizon", "Horizon", "Your waking hours", 0xffffab67.toInt()))
+        Sleep -> listOf(sleepDesign, Design("trails", "Star trails", "Your sleep periods", 0xffc9bcff.toInt()))
+        Feed -> FeedReadings.designs + Design("equalizer", "Equalizer", "All feeds by source", 0xff80ddcd.toInt())
+        Unlocks -> Catalog.designs(context) + Design("city", "Pixel City", "Seven days of unlocks", 0xffffd686.toInt())
+        Water -> listOf("ocean" to "Pixel Ocean", "minimal" to "Minimal", "liquid" to "Liquid",
+            "glasses" to "Glasses", "waterOrbit" to "Orbit").map { (id, title) ->
+            Design(id, title, "Water today", 0xff60bbff.toInt())
         }
+    }
+
+    fun design(context: Context, id: String): Design = designs(context).let { list ->
+        list.firstOrNull { it.id == id } ?: list.first()
+    }
 
     fun read(context: Context): Reading =
         when (this) {
+            Water -> Drinks.today(context).reading()
             Away -> AwayReadings.read(context)
             Sleep -> SleepReadings.read(context)
             Feed -> FeedReadings.read(context)
@@ -256,7 +267,14 @@ internal object UnlockRefresh {
     private data class Frame(val reading: Reading, val appearance: Appearance, val options: Map<String, Any?>, val sleepInterval: String?)
     private val frames = mutableMapOf<Int, Frame>()
 
-    private fun refresh(context: Context, targets: IntArray?): DailyHistory.Snapshot? {
+    fun waterFrame(context: Context, ids: IntArray, pour: Pour, delay: Long, current: () -> Boolean) =
+        executor.schedule({
+            if (current() && pour.progress() < 1f && Drinks.today(context) == pour.after) {
+                refresh(context.applicationContext, ids, pour)
+            }
+        }, delay, TimeUnit.MILLISECONDS)
+
+    private fun refresh(context: Context, targets: IntArray?, pour: Pour? = null): DailyHistory.Snapshot? {
         val manager = AppWidgetManager.getInstance(context)
         if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return null
         val history = if (targets == null && Readings.hasUsageAccess(context)) DailyHistory.capture(context) else null
@@ -269,7 +287,7 @@ internal object UnlockRefresh {
                 WidgetKind.Unlocks -> history?.unlocks
                 WidgetKind.Sleep -> history?.sleep
                 WidgetKind.Away -> history?.away
-                WidgetKind.Feed -> null
+                WidgetKind.Feed, WidgetKind.Water -> null
             } ?: kind.read(context)
             for (id in updates) {
                 val click = PendingIntent.getActivity(context, id,
@@ -281,9 +299,9 @@ internal object UnlockRefresh {
                 val options = manager.getAppWidgetOptions(id)
                 @Suppress("DEPRECATION")
                 val frame = Frame(reading, appearance, options.keySet().associateWith { options.get(it) }, reading.sleep?.interval)
-                if (frames[id] == frame) continue
+                if (pour == null && frames[id] == frame) continue
                 val design = kind.design(context, appearance.design)
-                fun render(size: SizeF) = previewWidget(context, design, reading, appearance, size).apply {
+                fun render(size: SizeF) = previewWidget(context, design, reading, appearance, size, pour).apply {
                     setOnClickPendingIntent(R.id.widget_art, click)
                 }
                 val sizes = if (Build.VERSION.SDK_INT >= 31) sizes(options) else emptyList()
@@ -301,7 +319,7 @@ internal object UnlockRefresh {
                     RemoteViews(render(landscape), render(portrait))
                 }
                 manager.updateAppWidget(id, views)
-                frames[id] = frame
+                if (pour == null) frames[id] = frame else frames.remove(id)
             }
         }
         return history
@@ -386,8 +404,10 @@ internal fun previewWidget(
     reading: Reading,
     appearance: Appearance,
     size: SizeF = SizeF(100f, 100f),
-): RemoteViews = RemoteViews(context.packageName, R.layout.widget).apply {
-    setImageViewBitmap(R.id.widget_art, UnlockArt.bitmap(size, design, reading, appearance))
+    pour: Pour? = null,
+): RemoteViews = RemoteViews(context.packageName, if (reading.water != null) R.layout.water_widget else R.layout.widget).apply {
+    reading.water?.let { WaterAction.bind(context, this, it) }
+    setImageViewBitmap(R.id.widget_art, UnlockArt.bitmap(size, design, reading, appearance, pour))
     setContentDescription(R.id.widget_art, reading.descriptionFor(design))
 }
 

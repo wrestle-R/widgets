@@ -1,0 +1,254 @@
+package com.widgets.gallery
+
+import android.graphics.*
+import androidx.core.graphics.ColorUtils
+import java.util.Locale
+import kotlin.math.*
+
+// Both the live view and launcher draw in the same coordinate space.
+// The top quarter is reserved for the two independent RemoteViews hit targets.
+internal class WaterArt(
+    private val c: Canvas, private val w: Float, private val h: Float,
+    private val id: String, private val water: Water, private val style: Appearance,
+    private val pour: Pour? = null,
+) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
+    private val b = min(w, h)
+    private val pixel = id == "ocean"
+    private val classic = pixel && style.color == WidgetColor.Neutral && style.custom == null
+    private val paper = if (classic) if (style.light) 0xfffff7df.toInt() else 0xfff6df48.toInt() else style.background
+    private val ink = if (classic) 0xff0b2156.toInt() else style.ink
+    private val sea = if (classic && !style.light) 0xff204fba.toInt() else if (style.darkInk) 0xff0564be.toInt() else 0xff1169f5.toInt()
+    private val foam = if (style.darkInk || classic) Color.WHITE else 0xff75f8ff.toInt()
+    private val underwater = if (classic && !style.light) paper else Color.WHITE
+    private val t = pour?.progress() ?: 1f
+    private val drain = pour?.undo == true
+    private val u = ((t - if (drain) 0f else .09f) * 3.8f).coerceIn(0f, 1f)
+    private val amount = ((pour?.before?.ml ?: water.ml) * (1 - u) + water.ml * u).roundToInt()
+    private val fraction = (amount.toFloat() / water.goal).coerceAtMost(1f)
+    private val phase = t * 18f
+    private val energy = sin(min(1f, t * 2.5f) * 1.57f) * (1 - t)
+    private val base = .91f - fraction * .545f
+    private val compact = w < 112 || h < 90
+
+    private fun text(label: String, x: Float, y: Float, size: Float, maxWidth: Float, color: Int, center: Boolean = false) {
+        p.textSize = size
+        p.textSize *= min(1f, maxWidth / p.measureText(label).coerceAtLeast(1f))
+        p.color = color
+        p.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT
+        c.drawText(label, x, y - (p.ascent() + p.descent()) / 2, p)
+    }
+
+    fun draw() {
+        val radius = b * .103f
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW) })
+        c.drawColor(ColorUtils.setAlphaComponent(paper, style.alpha))
+        when (id) {
+            "liquid", "ocean" -> waves()
+            "glasses" -> glasses()
+            "waterOrbit" -> orbit()
+            else -> minimal()
+        }
+        text("Today", w * .065f, h * (if (compact) .13f else .095f), b * .066f, w * .29f, ink)
+        if (!compact) text(water.status, w * .065f, h * .166f, b * .04f, w * .31f, ink)
+        val r = b * .068f
+        p.color = ColorUtils.setAlphaComponent(ink, if (water.ml == 0) 13 else 29)
+        c.drawCircle(.465f * w, .128f * h, r, p)
+        p.color = ColorUtils.setAlphaComponent(ink, if (water.ml == 0) 100 else 255)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = b * .009f
+        p.strokeCap = Paint.Cap.ROUND
+        c.save()
+        c.translate(.465f * w, .128f * h)
+        c.drawPath(Path().apply {
+            moveTo(-r*.38f, 0f); lineTo(-r*.11f, -r*.28f)
+            moveTo(-r*.38f, 0f); lineTo(-r*.11f, r*.24f)
+            moveTo(-r*.38f, 0f); lineTo(r*.12f, 0f)
+            cubicTo(r*.52f, 0f, r*.48f, r*.46f, 0f, r*.46f)
+        }, p)
+        c.restore()
+        p.style = Paint.Style.FILL
+        p.color = ink
+        c.drawRoundRect(.56f*w, .062f*h, .94f*w, .194f*h, r, r, p)
+        text("+ ${water.serving} ml", .75f*w, .127f*h, b*.057f, .31f*w, paper, true)
+        if (pixel && pour?.celebrate == true && t in .36f.. .94f) fish((t - .36f) / .58f)
+        c.restore()
+    }
+
+    private fun surface(x: Float): Float {
+        val d = x - .75f
+        val ripple = sin(x * 7f - phase) * .07f + sin(x * 15f - phase * 1.4f) * .026f
+        val vortex = if (drain) .39f * sin(PI.toFloat() * min(1f, t * 1.7f)) * exp(-abs(d) * 26f) else 0f
+        return h * (base + vortex + energy * ripple + .009f * sin(x * 8f))
+    }
+
+    private fun waves() {
+        val step = b / 86f
+        val path = Path().apply {
+            moveTo(0f, h)
+            for (i in 0..ceil(w / step).toInt()) {
+                val x = i * step
+                val y = surface(x / w)
+                if (pixel) {
+                    val row = (y / step).roundToInt() * step
+                    lineTo(x, row); lineTo(x + step, row)
+                } else lineTo(x, y)
+            }
+            lineTo(w, h); close()
+        }
+        fun digits(color: Int) {
+            val label = if (pixel) String.format(Locale.US, "%.2f", amount / 1000.0) else "${(fraction * 100).roundToInt()}%"
+            val size = min(.26f * b, w * 1.04f / label.length)
+            p.textSize = size
+            p.typeface = Typeface.create(Typeface.DEFAULT, 950, false)
+            p.textAlign = Paint.Align.LEFT
+            p.color = color
+            var x = .07f * w
+            for (char in label + if (pixel) " L" else "") {
+                val small = char == 'L' || char == ' '
+                p.textSize = if (small) size * .38f else size
+                val dx = p.measureText(char.toString())
+                val y = surface((x + dx*.5f) / w).coerceIn(.31f*h, .885f*h)
+                c.save()
+                c.rotate(energy * 19 * sin(x / w * 8 - phase), x + dx*.5f, y)
+                c.drawText(char.toString(), x, y + size * .35f, p)
+                c.restore()
+                x += dx
+            }
+            p.typeface = Typeface.DEFAULT_BOLD
+        }
+        digits(ink)
+        c.save()
+        c.clipPath(path)
+        val palette = intArrayOf(0xff81dffc.toInt(), sea, 0xff153995.toInt(), 0xff0b1c4c.toInt())
+        val top = h * base
+        val depth = max(.15f*h, h - top)
+        if (pixel) {
+            p.isAntiAlias = false
+            // Ordered halftone, offset in horizontal bands as the crest rolls.
+            val matrix = intArrayOf(0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5)
+            for (j in max(0, ((top - .115f*h) / step).toInt())..ceil(h / step).toInt()) {
+                val y = j * step
+                val band = (y - top) / depth * 3.5f
+                for (i in 0..ceil(w / step).toInt()) {
+                    val v = band + .52f * sin(i*.09f + j*.07f + phase * energy) + .33f * sin(j*.27f - i*.16f)
+                    val index = (v + matrix[(i%4) + 4*(j%4)] / 16f).toInt().coerceIn(0,3)
+                    p.color = palette[index]
+                    c.drawRect(i*step, y, (i+1)*step, y+step, p)
+                }
+            }
+            p.isAntiAlias = true
+        } else {
+            p.shader = LinearGradient(0f, top, 0f, h, sea, palette.last(), Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, h, p)
+            p.shader = null
+        }
+        digits(underwater)
+        c.restore()
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = step * .95f
+        p.color = foam
+        c.drawPath(path, p)
+        p.style = Paint.Style.FILL
+        if (pixel && !compact) for (i in 1..8) {
+            val y = h * (.91f - .545f * i / 8)
+            val color = if (y >= surface(.92f)) Color.WHITE else ink
+            p.color = color
+            c.drawRect(w * (if (i%2 == 0) .897f else .923f), y-step*.35f, w*.96f, y+step*.35f, p)
+            if (i%2 == 0) {
+                val mark = (water.goal * i / 8000.0).toString().removeSuffix(".0")
+                text(if (i == 8) "$mark L" else mark, .825f*w, y, .041f*b, .123f*w, color, true)
+            }
+        }
+        if (pixel && !drain && t < .32f) {
+            val end = surface(.75f)
+            for (i in 0..30) {
+                val f = i / 30f
+                if (f > t * 11 || f < (t - .23f) * 12) continue
+                val x = .75f*w + step * sin(i + phase * 6)
+                val y = .19f*h + (end - .19f*h)*f
+                p.color = foam
+                c.drawRect(x-step*2, y, x+step*2, y + h*.03f, p)
+                p.color = palette[i%2]
+                c.drawRect(x-step, y, x+step, y+h*.03f, p)
+            }
+        }
+        if (t in .08f.. .51f) repeat(42) { i ->
+            val f = ((t - .08f)*3.5f - (i%9)*.041f).coerceIn(0f, 1f)
+            val x = .75f*w + b * sin(i*17f) * f * .25f
+            val y = surface(.75f) - b * f * (1-f) * (.27f + i%5 * .15f)
+            p.color = if (i%3 == 0) foam else palette[i%2]
+            if (f > 0 && f < 1) c.drawRect(x,y,x+step,y+step,p)
+        }
+    }
+
+    private fun fish(f: Float) {
+        val grid = listOf("        rr  ", "r     rrrro ", "rr  rrooooor", " rrrooooobor",
+            " rroooooooww", "rr  oowwwww ", "r     rr    ")
+        val s = b*.017f
+        c.save()
+        c.translate(w*(f*1.2f-.1f), h*(.68f - .51f*sin(f*PI).toFloat()))
+        c.rotate(-65f*cos(f*PI).toFloat())
+        grid.forEachIndexed { y,row -> row.forEachIndexed { x,ch ->
+            p.color = when(ch) {
+                'r' -> 0xffd2311b.toInt()
+                'o' -> 0xffff6727.toInt()
+                'w' -> Color.WHITE
+                'b' -> Color.BLACK
+                else -> Color.TRANSPARENT
+            }
+            c.drawRect((x-6)*s,(y-3)*s,(x-5)*s,(y-2)*s,p)
+        } }
+        c.restore()
+    }
+
+    private fun minimal() {
+        text("$amount ml", .07f*w, .535f*h, .29f*b, .86f*w, ink)
+        p.color = ColorUtils.setAlphaComponent(ink, 45)
+        c.drawRoundRect(.07f*w,.76f*h,.93f*w,.79f*h,b,b,p)
+        p.color = ink
+        c.drawRoundRect(.07f*w,.76f*h,(.07f+.86f*fraction)*w,.79f*h,b,b,p)
+        text("of ${water.goal} ml", .07f*w, .88f*h, .067f*b, .86f*w, ink)
+    }
+
+    private fun orbit() {
+        val r = b*.28f
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = b*.055f
+        p.color = ColorUtils.setAlphaComponent(ink, 40)
+        c.drawCircle(w*.5f,h*.595f,r,p)
+        p.color = if (style.custom != null) ink else sea
+        p.strokeCap = Paint.Cap.ROUND
+        c.drawArc(w*.5f-r,h*.595f-r,w*.5f+r,h*.595f+r,-90f,360*fraction,false,p)
+        p.style = Paint.Style.FILL
+        text("$amount ml", w*.5f,h*.595f,b*.12f,b*.45f,ink,true)
+    }
+
+    private fun glasses() {
+        val n = ceil(water.goal.toFloat()/water.serving).toInt()
+        val cols = ceil(sqrt(n * w / h * 1.4f)).toInt().coerceIn(1,n)
+        val rows = (n+cols-1)/cols
+        val dx = w*.88f/cols
+        val dy = h*.48f/rows
+        val s = min(dx,dy)*.8f
+        repeat(n) { i ->
+            val x = w*.06f + (i%cols+.5f)*dx
+            val y = h*.26f + (i/cols+.5f)*dy
+            val capacity = min(water.serving,water.goal-i*water.serving)
+            val fill = ((amount-i*water.serving).toFloat()/capacity).coerceIn(0f,1f)
+            val glass = Path().apply {
+                moveTo(x-s*.42f,y-s*.5f); lineTo(x+s*.42f,y-s*.5f)
+                lineTo(x+s*.3f,y+s*.5f); lineTo(x-s*.3f,y+s*.5f); close()
+            }
+            p.color = ColorUtils.setAlphaComponent(ink, 48)
+            c.drawPath(glass,p)
+            c.save()
+            c.clipPath(glass)
+            p.color = if (style.custom != null) ink else sea
+            c.drawRect(x-s,y+s*(.5f-fill),x+s,y+s,p)
+            c.restore()
+        }
+        text("$amount / ${water.goal} ml",w*.5f,h*.85f,b*.106f,w*.85f,ink,true)
+    }
+}

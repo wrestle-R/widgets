@@ -132,6 +132,7 @@ class MainActivity : Activity() {
         pinPending = savedInstanceState?.getBoolean("pinPending") ?: false
         pinAwaitingReturn = savedInstanceState?.getBoolean("pinAwaitingReturn") ?: false
         newWidgetBase = savedInstanceState?.getBundle("newWidgetBase")?.let(::readAppearance)
+        gallery = savedInstanceState?.getBoolean("gallery") ?: false
         restoredScroll = savedInstanceState?.getInt("scrollY")
         columns = savedInstanceState?.getInt("columns", 2)?.coerceIn(1, 4) ?: 2
         rows = savedInstanceState?.getInt("rows", 2)?.coerceIn(1, 4) ?: 2
@@ -225,10 +226,11 @@ class MainActivity : Activity() {
         putString("design", value.design)
         putString("color", value.color.name)
         putBoolean("minimal", value.minimal)
+        value.custom?.let { putInt("custom", it) }
     }
 
     private fun readAppearance(value: Bundle) = Appearance(value.getInt("opacity", 100), value.getBoolean("light"),
-        value.getString("design") ?: "classic", WidgetColor.fromId(value.getString("color")), value.getBoolean("minimal"))
+        value.getString("design") ?: "classic", WidgetColor.fromId(value.getString("color")), value.getBoolean("minimal"), value.getInt("custom").takeUnless { it == 0 })
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
@@ -285,6 +287,7 @@ class MainActivity : Activity() {
         outState.putInt("historyRange", historyRange)
         outState.putInt("selectedDayOffset", selectedDayOffset)
         outState.putBoolean("showChart", showChart)
+        outState.putBoolean("gallery", gallery)
         outState.putInt("scrollY", restoredScroll ?: scroll.scrollY)
         outState.putInt("selectedId", selectedId)
         outState.putParcelableArrayList("pageTrail", ArrayList(navigation.entries.map { entry ->
@@ -356,13 +359,13 @@ class MainActivity : Activity() {
     }
 
     private fun pageTitle(page: Screen): String = when (page) {
-        Screen.Home -> "Today"
+        Screen.Home -> if (gallery) "Widgets" else "Today"
         Screen.Dashboard -> kind.title
         Screen.History -> if (kind == WidgetKind.Feed) "Reels log" else "${kind.title} log"
         Screen.Widgets -> "Home screen widgets"
         Screen.Preview -> "Add widget"
         Screen.WidgetSettings -> "Edit widget"
-        Screen.FeatureSettings -> if (kind == WidgetKind.Sleep) "Sleep schedule" else "Tracking options"
+        Screen.FeatureSettings -> if (kind == WidgetKind.Water) "Water settings" else if (kind == WidgetKind.Sleep) "Sleep schedule" else "Tracking options"
         Screen.Settings -> "Settings"
     }
 
@@ -384,7 +387,7 @@ class MainActivity : Activity() {
             when (screen) {
                 Screen.Home -> addView(button("Settings", quiet = true) { navigate(Screen.Settings) })
                 Screen.Dashboard -> addView(iconButton(R.drawable.ic_ellipsis,
-                    if (kind == WidgetKind.Sleep) "Sleep schedule" else "Tracking options") { navigate(Screen.FeatureSettings) },
+                    if (kind == WidgetKind.Water) "Water settings" else if (kind == WidgetKind.Sleep) "Sleep schedule" else "Tracking options") { navigate(Screen.FeatureSettings) },
                     LinearLayout.LayoutParams(dp(48), dp(48)))
                 else -> Unit
             }
@@ -563,6 +566,7 @@ class MainActivity : Activity() {
         val current = currentReading(kind)
         val allowed = trackingAllowed(kind)
         val label = when (kind) {
+            WidgetKind.Water -> "Water today · ml"
             WidgetKind.Away -> "Screen off since waking"
             WidgetKind.Unlocks -> "Unlocks today"
             WidgetKind.Sleep -> current.sleep?.let { "Night ending ${wakeDate(it).format(logDateFormat)}" } ?: "Estimated sleep"
@@ -577,6 +581,10 @@ class MainActivity : Activity() {
                 if (value != null) letterSpacing = 0f
             }, top = 3)
         }
+        current.water?.let {
+            body.place(WaterView(this@MainActivity, it, pour), top = 8, height = dp(196))
+            waterButtons(it)
+        }
         if (kind == WidgetKind.Away && current.away != null) {
             val wake = sleepReading.sleep?.takeIf { wakeDate(it) == LocalDate.now() }
             if (wake != null) {
@@ -590,6 +598,7 @@ class MainActivity : Activity() {
         }
         if (!allowed) {
             val message = when (kind) {
+                WidgetKind.Water -> ""
                 WidgetKind.Away -> "Allow Usage Access for Sleep to estimate wake-up and Away to track screen-off time."
                 WidgetKind.Unlocks -> "Allow Usage Access for Widgets to count phone unlocks."
                 WidgetKind.Sleep -> "Allow Usage Access for Widgets to estimate sleep."
@@ -646,7 +655,7 @@ class MainActivity : Activity() {
         .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
 
     private fun trackingAllowed(feature: WidgetKind) =
-        if (feature == WidgetKind.Feed) feedTrackingEnabled(this) else Readings.hasUsageAccess(this)
+        feature == WidgetKind.Water || if (feature == WidgetKind.Feed) feedTrackingEnabled(this) else Readings.hasUsageAccess(this)
 
     private fun trackingButton() = with(ui) {
         if (kind == WidgetKind.Feed) button("Set up feed tracking", primary = true) { openFeedSettings() }
@@ -658,6 +667,7 @@ class MainActivity : Activity() {
         val days = history.takeIf { it.lastOrNull()?.date == today }
             ?: historyDates(today, HISTORY_DAYS).map { HistoryDay(it, null, null, null) }
         return when (kind) {
+            WidgetKind.Water -> Drinks.log(this, today)
             WidgetKind.Away -> ActivityLog(days.map { day ->
                 LogDay(day.date, if (day.date == today) awayReading.away?.minutes ?: day.awayMinutes else day.awayMinutes)
             })
@@ -694,6 +704,7 @@ class MainActivity : Activity() {
         }
         val count = formatLogValue(day.value)
         val unit = when (kind) {
+            WidgetKind.Water -> "ml"
             WidgetKind.Away -> "screen off while awake"
             WidgetKind.Unlocks -> "unlocks"
             WidgetKind.Feed -> "Reels"
@@ -756,10 +767,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startNewWidget() {
+    private fun startNewWidget(designId: String = "") {
         resetEditorSession()
         selectedId = AppWidgetManager.INVALID_APPWIDGET_ID
-        newWidgetBase = Appearance(light = !ui.dark, design = kind.design(this, "").id)
+        newWidgetBase = Appearance(light = !ui.dark, design = kind.design(this, designId).id)
         columns = if (kind == WidgetKind.Away) 4 else 2
         rows = 2
         navigate(Screen.Preview)
@@ -788,6 +799,23 @@ class MainActivity : Activity() {
     }
 
     private fun renderFeatureSettings() = with(ui) {
+        if (kind == WidgetKind.Water) {
+            val water = Drinks.today(this@MainActivity)
+            fun option(title: String, values: List<Int>, value: Int, goal: Boolean) {
+                body.place(actionRow(title, "$value ml") {
+                    showPicker(AlertDialog.Builder(this@MainActivity).setTitle(title)
+                        .setSingleChoiceItems(values.map { "$it ml" }.toTypedArray(), values.indexOf(value)) { dialog, i ->
+                            dialog.dismiss()
+                            Drinks.configure(this@MainActivity, if (goal) values[i] else water.goal,
+                                if (goal) water.serving else values[i])
+                            render()
+                        })
+                })
+            }
+            option("Daily goal", Drinks.goals, water.goal, true)
+            option("Glass size", Drinks.servings, water.serving, false)
+            return@with
+        }
         if (kind == WidgetKind.Feed) {
             body.place(text(if (FeedCounter.connected) "Tracking is on" else if (feedTrackingEnabled(this@MainActivity)) "Connecting…" else "Tracking is off", 18))
             body.place(text("Counts visible items in Instagram, YouTube, X and Reddit. Only totals are saved on this phone.", 14, muted), top = 8)
@@ -930,37 +958,95 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < 33 && screen != Screen.Home) goBack() else super.onBackPressed()
     }
 
+    private var gallery = false
+    private val offsets = IntArray(2)
+    private var pour: Pour? = null
+
+    private fun waterButtons(water: Water) = with(ui) {
+        fun drink(undo: Boolean) {
+            pour = Drinks.change(this@MainActivity, undo)
+            render(preserveScroll = true)
+        }
+        body.place(equalRow(listOf(button("+ ${water.serving} ml", primary = true) { drink(false) },
+            button("Undo") { drink(true) }.apply { isEnabled = water.ml > 0 })), top = 6)
+    }
+
     private fun renderHome() = with(ui) {
-        val number = NumberFormat.getIntegerInstance()
-        body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted))
-        if (readingError) body.place(actionRow("Couldn't refresh readings", "Try again") { retryReadings() }, top = 8)
-        body.place(listRow("App Unlocks",
-            reading.count?.let { "Unlocks today" } ?: emptyReadingLabel(WidgetKind.Unlocks),
-            value = reading.count?.let(number::format), icon = R.drawable.ic_lock_keyhole) {
-            showDashboard(WidgetKind.Unlocks)
-        }, top = 14)
-        body.divider()
-        body.place(listRow("Sleep",
-            sleepReading.sleep?.let { "Night ending ${wakeDate(it).format(logDateFormat)}" } ?: emptyReadingLabel(WidgetKind.Sleep),
-            value = sleepReading.sleep?.duration, icon = R.drawable.ic_moon) {
-            showDashboard(WidgetKind.Sleep)
+        body.place(equalRow(listOf("Dashboard", "Widgets").mapIndexed { i, title ->
+            button(title, selected = gallery == (i == 1)) {
+                offsets[if (gallery) 1 else 0] = scroll.scrollY
+                gallery = i == 1
+                restoredScroll = offsets[i]
+                render()
+            }
+        }))
+        val prefs = getSharedPreferences("dashboard", MODE_PRIVATE)
+        val order = prefs.getString("order", null)?.split(",")?.mapNotNull { name ->
+            WidgetKind.entries.find { it.name == name }
+        } ?: listOf(WidgetKind.Water, WidgetKind.Unlocks, WidgetKind.Sleep, WidgetKind.Away, WidgetKind.Feed)
+        if (!gallery) {
+            body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted), top = 16)
+            if (readingError) body.place(actionRow("Couldn't refresh readings", "Try again") { retryReadings() })
+        } else body.place(text("Choose a design to customize. Sample readings shown.", 14, muted), top = 14)
+        for (feature in order) {
+            if (gallery) {
+                val count = feature.ids(this@MainActivity).size
+                body.place(actionRow(feature.title, if (count > 0) "Manage $count on home screen" else "View activity") {
+                    if (count > 0) { kind = feature; navigate(Screen.Widgets) } else showDashboard(feature)
+                }, top = 10)
+                val strip = LinearLayout(this@MainActivity)
+                feature.designs(this@MainActivity).forEach { design ->
+                    val style = Appearance(light = !dark, design = design.id)
+                    val wide = feature == WidgetKind.Away
+                    val width = if (wide) 248 else 138
+                    val tile = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        place(ImageView(context).apply {
+                            setImageBitmap(UnlockArt.bitmap(SizeF(width.toFloat(), 138f), design, sample(feature), style))
+                        }, height = dp(138))
+                        place(text(design.title, 14), top = 6)
+                        buttonSemantics(this, "Customize ${design.title}")
+                        setOnClickListener { kind = feature; startNewWidget(design.id) }
+                    }
+                    strip.addView(tile, LinearLayout.LayoutParams(dp(width), -2).apply { marginEnd = dp(12) })
+                }
+                body.place(android.widget.HorizontalScrollView(this@MainActivity).apply { addView(strip) })
+            } else if (prefs.getBoolean(feature.name, true)) {
+                val data = currentReading(feature)
+                val value = data.water?.let { "${it.ml} ml" } ?: data.away?.duration ?: data.sleep?.duration ?: data.count?.toString()
+                val icon = when (feature) {
+                    WidgetKind.Water -> R.drawable.ic_water
+                    WidgetKind.Sleep -> R.drawable.ic_moon
+                    WidgetKind.Away -> R.drawable.ic_away
+                    WidgetKind.Feed -> R.drawable.ic_panels_top_left
+                    WidgetKind.Unlocks -> R.drawable.ic_lock_keyhole
+                }
+                body.place(listRow(feature.title, if (value == null) emptyReadingLabel(feature) else data.label,
+                    value, icon) { showDashboard(feature) })
+                data.water?.let { water ->
+                    body.place(android.widget.ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = water.goal
+                        progress = water.ml
+                        progressTintList = ColorStateList.valueOf(accent)
+                    })
+                    waterButtons(water)
+                }
+                body.divider()
+            }
+        }
+        if (!gallery) body.place(actionRow("Edit dashboard") {
+            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Edit dashboard")
+                .setItems(order.map { it.title }.toTypedArray()) { _, index ->
+                    val item = order[index]
+                    val visible = prefs.getBoolean(item.name, true)
+                    showPicker(AlertDialog.Builder(this@MainActivity).setTitle(item.title)
+                        .setItems(arrayOf(if (visible) "Hide" else "Show", "Move to top")) { _, action ->
+                            if (action == 0) prefs.edit().putBoolean(item.name, !visible).apply()
+                            else prefs.edit().putString("order", (listOf(item) + (order - item)).joinToString(",") { it.name }).apply()
+                            render()
+                        })
+                })
         })
-        body.divider()
-        body.place(listRow("Away",
-            awayReading.away?.let { "Screen off since waking" } ?: emptyReadingLabel(WidgetKind.Away),
-            value = awayReading.away?.duration, icon = R.drawable.ic_away) {
-            showDashboard(WidgetKind.Away)
-        })
-        body.divider()
-        body.place(listRow("Feed Activity",
-            when {
-                FeedCounter.connected -> "Items seen today"
-                feedReading.count != null && !trackingAllowed(WidgetKind.Feed) -> "Tracking paused"
-                else -> emptyReadingLabel(WidgetKind.Feed)
-            }, value = feedReading.count?.let(number::format), icon = R.drawable.ic_panels_top_left) {
-            showDashboard(WidgetKind.Feed)
-        })
-        body.divider()
     }
 
     override fun onDestroy() {
@@ -1036,8 +1122,8 @@ class MainActivity : Activity() {
             lastPreviewNote = note
         }
         updateEditorReading?.invoke()
-        if (kind == WidgetKind.Unlocks || kind == WidgetKind.Feed) {
-            val choices = if (kind == WidgetKind.Feed) FeedReadings.designs else Catalog.designs(this@MainActivity)
+        run {
+            val choices = kind.designs(this@MainActivity)
             val current = kind.design(this@MainActivity, appearance.design)
             val title = if (kind == WidgetKind.Feed) "Feed source" else "Design"
             body.place(actionRow(title, current.title) {
@@ -1057,6 +1143,36 @@ class MainActivity : Activity() {
                 }.setNegativeButton("Cancel", null))
         })
         body.divider()
+        body.place(text("Background color", 14, muted), top = 8)
+        body.place(equalRow(WidgetColor.entries.map { color ->
+            val choice = appearance.copy(color = color, custom = null)
+            val active = appearance == choice
+            button(if (active) "✓" else "") { changeDraft((draft ?: appearance).copy(color = color, custom = null)) }.apply {
+                contentDescription = color.title
+                isSelected = active
+                setTextColor(choice.ink)
+                backgroundTintList = ColorStateList.valueOf(choice.background)
+            }
+        }), top = 6)
+        body.place(equalRow(listOf(button(if (appearance.custom != null) "✓ Custom" else "Custom", quiet = true) {
+            val channels = listOf(16, 8, 0).map { shift -> SeekBar(this@MainActivity).apply {
+                max = 255
+                progress = (appearance.background ushr shift) and 255
+            } }
+            val picker = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                channels.forEachIndexed { i, bar ->
+                    bar.contentDescription = listOf("Red", "Green", "Blue")[i]
+                    place(text(bar.contentDescription.toString(), 14))
+                    place(bar, height = dp(48))
+                }
+            }
+            showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Custom color").setView(picker)
+                .setPositiveButton("Apply") { _, _ ->
+                    changeDraft((draft ?: appearance).copy(custom = android.graphics.Color.rgb(channels[0].progress,
+                        channels[1].progress, channels[2].progress)))
+                }.setNegativeButton("Cancel", null))
+        }, button("Reset", quiet = true) { changeDraft(appearance.copy(custom = null, color = WidgetColor.Neutral)) })))
         body.place(actionRow(if (advancedAppearance) "Hide more options" else "More options") {
             advancedAppearance = !advancedAppearance
             render(preserveScroll = true)
@@ -1111,16 +1227,8 @@ class MainActivity : Activity() {
                 })
             }, top = 4)
             body.divider()
-            body.place(actionRow("Background color", appearance.color.title) {
-                val colors = WidgetColor.entries
-                showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Background color")
-                    .setSingleChoiceItems(colors.map { it.title }.toTypedArray(), appearance.color.ordinal) { dialog, which ->
-                        dialog.dismiss()
-                        changeDraft(appearance.copy(color = colors[which]))
-                    }.setNegativeButton("Cancel", null))
-            })
             body.divider()
-            body.place(actionRow("Layout", if (appearance.minimal) "Minimal" else "Detailed") {
+            if (kind != WidgetKind.Water) body.place(actionRow("Layout", if (appearance.minimal) "Minimal" else "Detailed") {
                 showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Layout")
                     .setSingleChoiceItems(arrayOf("Detailed", "Minimal"), if (appearance.minimal) 1 else 0) { dialog, which ->
                         dialog.dismiss()
@@ -1271,6 +1379,7 @@ class MainActivity : Activity() {
     }
 
     private fun currentReading(kind: WidgetKind) = when (kind) {
+        WidgetKind.Water -> Drinks.today(this).reading()
         WidgetKind.Unlocks -> reading
         WidgetKind.Sleep -> sleepReading
         WidgetKind.Away -> awayReading
@@ -1282,6 +1391,7 @@ class MainActivity : Activity() {
     }
 
     private fun sample(kind: WidgetKind): Reading {
+        if (kind == WidgetKind.Water) return Water(1250).reading()
         if (kind == WidgetKind.Feed) return Reading(43, listOf(14, 9, 8, 5, 7), "Today", isFeed = true)
         if (kind == WidgetKind.Unlocks) return Reading.sample
         if (kind == WidgetKind.Away) {

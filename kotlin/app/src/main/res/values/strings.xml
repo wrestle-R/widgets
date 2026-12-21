@@ -13,4 +13,6 @@
         <item quantity="one">%d widget</item>
         <item quantity="other">%d widgets</item>
     </plurals>
+    <string name="water_name">Water Drink</string>
+    <string name="water_description">Log a glass or undo your last drink.</string>
 </resources>

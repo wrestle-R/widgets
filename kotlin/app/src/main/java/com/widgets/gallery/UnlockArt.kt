@@ -11,7 +11,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object UnlockArt {
-    fun bitmap(size: SizeF, design: Design, reading: Reading, appearance: Appearance): Bitmap {
+    fun bitmap(size: SizeF, design: Design, reading: Reading, appearance: Appearance, pour: Pour? = null): Bitmap {
         val scale = min(2.3f, 440f / maxOf(size.width, size.height))
         val bitmap = Bitmap.createBitmap(
             (size.width * scale).roundToInt().coerceAtLeast(1),
@@ -21,7 +21,9 @@ internal object UnlockArt {
         val canvas = Canvas(bitmap).apply {
             scale(bitmap.width / size.width, bitmap.height / size.height)
         }
-        Layout(canvas, size.width, size.height, design, reading, appearance).draw()
+        if (reading.water != null) {
+            WaterArt(canvas, size.width, size.height, design.id, reading.water, appearance, pour).draw()
+        } else Layout(canvas, size.width, size.height, design, reading, appearance).draw()
         return bitmap
     }
 
@@ -45,10 +47,10 @@ internal object UnlockArt {
         private val body = min(width, height)
         private val inset = (body * .13f).coerceIn(5f, 19f)
         private val light = appearance.light
-        private val ink = if (light) 0xff1b1b20.toInt() else 0xfff7f7fa.toInt()
-        private val accent = if (light) lightAccents[design.id] ?: 0xff494952.toInt() else design.accent
+        private val ink = appearance.ink
+        private val accent = if (appearance.custom != null) ink else if (light) lightAccents[design.id] ?: 0xff494952.toInt() else design.accent
         private val quiet = accent
-        private val background = if (light) appearance.color.light else appearance.color.dark
+        private val background = appearance.background
         private val minimal = appearance.minimal
         private val alpha = appearance.alpha
         private val value = if (reading.isFeed) reading.countFor(design)?.toString() ?: "—" else reading.value
@@ -62,6 +64,8 @@ internal object UnlockArt {
             canvas.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, width, height), radius, radius, Path.Direction.CW) })
             if (!minimal) drawPattern()
             when {
+                design.id in listOf("city", "trails", "equalizer") -> scene()
+                design.id == "horizon" -> { landscape(); away() }
                 reading.isFeed -> feed()
                 design.id == "away" -> away()
                 design.id == "sleep" -> sleep()
@@ -102,6 +106,99 @@ internal object UnlockArt {
             }
         }
 
+        private fun landscape() {
+            val day = reading.away ?: return
+            val progress = (day.now - day.start).toFloat() / (day.end - day.start)
+            val x = inset + progress * (width - 2 * inset)
+            val y = height * (.81f - .22f * kotlin.math.sin(Math.PI * progress).toFloat())
+            circle(x, y, body*.135f, tint(accent, 55))
+            circle(x, y, body*.096f, tint(accent, 145))
+            repeat(3) { layer ->
+                val ridge = Path().apply {
+                    moveTo(0f,height)
+                    for (i in 0..32) {
+                        val hill = kotlin.math.sin(i*.25f + layer*2.4f) + kotlin.math.cos(i*.53f)
+                        lineTo(i*width/32, height*(.75f + layer*.095f + .052f*hill))
+                    }
+                    lineTo(width, height); close()
+                }
+                paint.color = tint(accent, 28 + 13*layer)
+                canvas.drawPath(ridge, paint)
+            }
+        }
+
+        private fun scene() {
+            val label = when (design.id) {
+                "city" -> "Unlocks today"
+                "equalizer" -> "All feeds"
+                else -> "Sleep estimate"
+            }
+            val left = body*.095f
+            val space = width - 2*left
+            lineText(if (value == "—") reading.label else label, left, height*.19f, body*.1f, space, ink)
+            number(left, height*.36f, body*.24f, space)
+            if (design.id == "trails") {
+                val x = width-left-body*.09f
+                circle(x,height*.19f,body*.081f,accent)
+                circle(x+body*.033f,height*.166f,body*.068f,tint(background,alpha))
+                repeat(42) { i ->
+                    circle((i*43%101)/101f*width, (.53f + (i*31%67)/150f)*height,
+                        body*(.003f+i%3*.002f), tint(accent,120))
+                }
+                val sleep = reading.sleep ?: return
+                val span = (sleep.wakeTime-sleep.bedtime).coerceAtLeast(1)
+                for (period in sleep.periods) {
+                    val start = (period.bedtime-sleep.bedtime).toFloat()/span
+                    val end = (period.wakeTime-sleep.bedtime).toFloat()/span
+                    repeat(3) { lane ->
+                        val path = Path()
+                        for (i in 0..50) {
+                            val t = start + (end-start)*i/50
+                            val px = left+space*t
+                            val py = height*(.82f + lane*.055f - .25f*kotlin.math.sin(Math.PI*t).toFloat())
+                            if (i == 0) path.moveTo(px,py) else path.lineTo(px,py)
+                            if (i == 50) circle(px,py,body*.018f,accent)
+                        }
+                        paint.color = tint(accent,225-lane*67)
+                        paint.strokeWidth = body*.012f
+                        paint.style = Paint.Style.STROKE
+                        canvas.drawPath(path,paint)
+                        paint.style = Paint.Style.FILL
+                    }
+                }
+                return
+            }
+            val city = design.id == "city"
+            val values = reading.buckets
+            val peak = (values.filterNotNull().maxOrNull() ?: 0).coerceAtLeast(1)
+            val dx = space / values.size.coerceAtLeast(1)
+            values.forEachIndexed { i, count ->
+                if (count == null) return@forEachIndexed
+                val x = left + dx*i
+                val levels = kotlin.math.ceil(count*10f/peak).toInt()
+                val dy = height*.039f
+                val color = if (city) accent else FeedSource.entries[i].ink
+                val floor = height*.92f
+                if (city) {
+                    round(x,floor-levels*dy,x+dx*.91f,height,0f,tint(ink,48))
+                    repeat(levels) { j ->
+                        repeat(3) { k ->
+                            val window = x+dx*(.10f+k*.26f)
+                            val y = floor-(j+1)*dy+dy*.18f
+                            round(window,y,window+dx*.14f,y+dy*.53f,0f,
+                                if ((count+j*7+k*3)%5 < 3) color else tint(background,190))
+                        }
+                    }
+                } else {
+                    repeat(levels) { j ->
+                        val y = floor-(j+1)*dy
+                        round(x,y,x+dx*.86f,y+dy*.74f,body*.005f,tint(color,255-j*9))
+                    }
+                }
+                if (count == 0) round(x,floor,x+dx*.86f,floor+dy*.3f,0f,tint(ink,110))
+            }
+        }
+
         private fun feed() {
             val space = width - 2 * inset
             val labelSize = (body * .14f).coerceIn(6f, 14f)
@@ -130,7 +227,7 @@ internal object UnlockArt {
             val span = width - 2 * pad
             val day = reading.away
             val top = height * .09f
-            val bottom = height * .28f
+            val bottom = height * .30f
             val radius = body * .045f
             if (!minimal) {
                 round(pad, top, width - pad, bottom, radius, tint(ink, 24))
@@ -142,8 +239,8 @@ internal object UnlockArt {
                     })
                     for (period in day.periods) {
                         val left = x(period.start)
-                        val right = maxOf(left + .7f, x(period.end))
-                        round(left, top, right, bottom, body * .014f, accent)
+                        val right = maxOf(left + body * .018f, x(period.end))
+                        round(left, top, right, bottom, body * .03f, accent)
                     }
                     canvas.restore()
                     val marker = x(day.now)

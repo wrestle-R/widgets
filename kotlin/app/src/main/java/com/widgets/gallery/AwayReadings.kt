@@ -29,9 +29,11 @@ internal object AwayReadings {
 
     fun read(context: Context, date: LocalDate, zone: ZoneId, now: Instant,
              sleep: SleepEstimate?, nextSleep: SleepEstimate? = null): Reading {
-        if (sleep == null) return unavailable("Waiting for Sleep")
+        val schedule = SleepReadings.schedule(context)
+        val wake = sleep?.wakeTime ?: date.atTime(schedule.wakeTime).atZone(zone).toInstant().toEpochMilli()
+        if (wake >= now.toEpochMilli()) return unavailable("Waiting for wake-up")
         val end = minOf(date.plusDays(1).atStartOfDay(zone).toInstant(), now).toEpochMilli()
-        val events = usageEvents(context, sleep.wakeTime, end, signals.keys.toIntArray())
+        val events = usageEvents(context, wake, end, signals.keys.toIntArray())
             ?: return unavailable("Away unavailable")
         val samples = sequence {
             val event = Event()
@@ -40,9 +42,9 @@ internal object AwayReadings {
                 yield(SleepEvent(event.timeStamp, signal))
             }
         }
-        val day = awayDay(date, zone, now.toEpochMilli(), sleep, nextSleep, samples)
-            ?: return unavailable("Waiting for Sleep")
-        return Reading(null, emptyList(), "Screen off since waking", away = day, isAway = true)
+        val day = awayDay(date, zone, now.toEpochMilli(), sleep, nextSleep, samples, schedule)
+            ?: return unavailable("Waiting for wake-up")
+        return Reading(null, emptyList(), if (day.scheduled) "Since scheduled wake-up" else "Screen off since waking", away = day, isAway = true)
     }
 
     fun unavailable(label: String) = Reading(null, emptyList(), label, isAway = true)
