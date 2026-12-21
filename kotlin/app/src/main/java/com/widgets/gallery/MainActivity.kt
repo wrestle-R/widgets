@@ -582,7 +582,7 @@ class MainActivity : Activity() {
             }, top = 3)
         }
         current.water?.let {
-            body.place(WaterView(this@MainActivity, it, pour), top = 8, height = dp(196))
+            body.place(WaterView(this@MainActivity, it, pour, ::changeWater), top = 8, height = 196)
             waterButtons(it)
         }
         if (kind == WidgetKind.Away && current.away != null) {
@@ -958,17 +958,19 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < 33 && screen != Screen.Home) goBack() else super.onBackPressed()
     }
 
+    private val strips = mutableMapOf<WidgetKind, Int>()
     private var gallery = false
     private val offsets = IntArray(2)
     private var pour: Pour? = null
 
+    private fun changeWater(undo: Boolean) {
+        pour = Drinks.change(this, undo)?.takeIf { android.animation.ValueAnimator.areAnimatorsEnabled() }
+        render(preserveScroll = true)
+    }
+
     private fun waterButtons(water: Water) = with(ui) {
-        fun drink(undo: Boolean) {
-            pour = Drinks.change(this@MainActivity, undo)
-            render(preserveScroll = true)
-        }
-        body.place(equalRow(listOf(button("+ ${water.serving} ml", primary = true) { drink(false) },
-            button("Undo") { drink(true) }.apply { isEnabled = water.ml > 0 })), top = 6)
+        body.place(equalRow(listOf(button("+ ${water.serving} ml", primary = true) { changeWater(false) },
+            button("Undo") { changeWater(true) }.apply { isEnabled = water.ml > 0 })), top = 6)
     }
 
     private fun renderHome() = with(ui) {
@@ -1003,14 +1005,18 @@ class MainActivity : Activity() {
                         orientation = LinearLayout.VERTICAL
                         place(ImageView(context).apply {
                             setImageBitmap(UnlockArt.bitmap(SizeF(width.toFloat(), 138f), design, sample(feature), style))
-                        }, height = dp(138))
+                        }, height = 138)
                         place(text(design.title, 14), top = 6)
                         buttonSemantics(this, "Customize ${design.title}")
                         setOnClickListener { kind = feature; startNewWidget(design.id) }
                     }
                     strip.addView(tile, LinearLayout.LayoutParams(dp(width), -2).apply { marginEnd = dp(12) })
                 }
-                body.place(android.widget.HorizontalScrollView(this@MainActivity).apply { addView(strip) })
+                body.place(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                    addView(strip)
+                    post { scrollTo(strips[feature] ?: 0, 0) }
+                    setOnScrollChangeListener { _, x, _, _, _ -> strips[feature] = x }
+                })
             } else if (prefs.getBoolean(feature.name, true)) {
                 val data = currentReading(feature)
                 val value = data.water?.let { "${it.ml} ml" } ?: data.away?.duration ?: data.sleep?.duration ?: data.count?.toString()
@@ -1026,6 +1032,29 @@ class MainActivity : Activity() {
                 val row = listRow(feature.title, if (large && value == null) null else detail,
                     value, icon) { showDashboard(feature) }
                 if (large && value == null) row.contentDescription = "${feature.title}, $detail"
+                val trend = when (feature) {
+                    WidgetKind.Unlocks -> data.buckets
+                    WidgetKind.Sleep -> history.takeLast(7).map { it.sleepMinutes }
+                    WidgetKind.Away -> history.takeLast(7).map { it.awayMinutes }
+                    else -> emptyList()
+                }
+                if (!large && resources.configuration.screenWidthDp >= 360 && trend.count { it != null } >= 2) {
+                    row.addView(object : View(this@MainActivity) {
+                        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                        override fun onDraw(canvas: android.graphics.Canvas) {
+                            val peak = (trend.filterNotNull().maxOrNull() ?: 1).coerceAtLeast(1)
+                            val slot = width.toFloat() / trend.size
+                            trend.forEachIndexed { i, n ->
+                                if (n != null) {
+                                    paint.color = if (i == trend.lastIndex) accent else muted
+                                    val bar = (height * n.toFloat() / peak).coerceAtLeast(dp(2).toFloat())
+                                    canvas.drawRoundRect(i * slot, height - bar, (i + .65f) * slot,
+                                        height.toFloat(), 3f, 3f, paint)
+                                }
+                            }
+                        }
+                    }, 2, LinearLayout.LayoutParams(dp(42), dp(20)))
+                }
                 body.place(row)
                 data.water?.let { water ->
                     body.place(android.widget.ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -1109,7 +1138,10 @@ class MainActivity : Activity() {
         val appearance = draft ?: baseline
         val preview = ImageView(this@MainActivity)
         val sampleNote = text("", 13, muted)
-        body.place(previewStage(preview, appearance, previewSize), top = 8, height = stageHeight())
+        val stage = previewStage(preview, appearance, previewSize)
+        if (resources.configuration.screenHeightDp >= 700 && resources.configuration.fontScale <= 1.3f) {
+            headerRegion.place(stage, height = stageHeight())
+        } else body.place(stage, top = 8, height = stageHeight())
         body.place(sampleNote, top = 6)
         updateEditorReading = {
             val actual = currentReading(kind)
@@ -1163,18 +1195,30 @@ class MainActivity : Activity() {
                 max = 255
                 progress = (appearance.background ushr shift) and 255
             } }
+            fun picked() = android.graphics.Color.rgb(channels[0].progress, channels[1].progress, channels[2].progress)
+            val swatch = View(this@MainActivity).apply { setBackgroundColor(picked()) }
             val picker = LinearLayout(this@MainActivity).apply {
+                setPadding(dp(24), dp(8), dp(24), dp(8))
+                place(swatch, height = 40)
                 orientation = LinearLayout.VERTICAL
                 channels.forEachIndexed { i, bar ->
+                    bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(view: SeekBar, value: Int, fromUser: Boolean) {
+                            swatch.setBackgroundColor(picked())
+                            updatePreview(preview, (draft ?: appearance).copy(custom = picked()), previewSize, currentReading(kind))
+                        }
+                        override fun onStartTrackingTouch(view: SeekBar) = Unit
+                        override fun onStopTrackingTouch(view: SeekBar) = Unit
+                    })
                     bar.contentDescription = listOf("Red", "Green", "Blue")[i]
                     place(text(bar.contentDescription.toString(), 14))
-                    place(bar, height = dp(48))
+                    place(bar, height = 48)
                 }
             }
             showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Custom color").setView(picker)
+                .setOnDismissListener { updateEditorReading?.invoke() }
                 .setPositiveButton("Apply") { _, _ ->
-                    changeDraft((draft ?: appearance).copy(custom = android.graphics.Color.rgb(channels[0].progress,
-                        channels[1].progress, channels[2].progress)))
+                    changeDraft((draft ?: appearance).copy(custom = picked()))
                 }.setNegativeButton("Cancel", null))
         }, button("Reset", quiet = true) { changeDraft(appearance.copy(custom = null, color = WidgetColor.Neutral)) })))
         body.place(actionRow(if (advancedAppearance) "Hide more options" else "More options") {
