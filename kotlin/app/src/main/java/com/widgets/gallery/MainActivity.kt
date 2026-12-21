@@ -552,7 +552,7 @@ class MainActivity : Activity() {
         loadingReadings -> "Loading…"
         readingError || (feature == WidgetKind.Unlocks && reading.count == null) ||
             (feature == WidgetKind.Sleep && sleepReading.label == "Sleep unavailable") -> "Reading unavailable"
-        feature == WidgetKind.Away -> if (awayReading.label == "Away unavailable") "Reading unavailable" else "Waiting for Sleep"
+        feature == WidgetKind.Away -> if (awayReading.label == "Away unavailable") "Reading unavailable" else "Waiting for wake-up"
         feature == WidgetKind.Sleep -> "No estimate yet"
         else -> "No reading yet"
     }
@@ -611,7 +611,7 @@ class MainActivity : Activity() {
             if (value != null) body.place(text("Couldn't refresh. Showing the last reading.", 14, muted), top = 6)
             body.place(button("Try again") { retryReadings() }, top = 8)
         } else if (kind == WidgetKind.Away && value == null && !loadingReadings) {
-            body.place(text("Away starts when Sleep finds today’s wake-up time.", 14, muted), top = 6)
+            body.place(text("Away starts at your estimated wake-up time or your scheduled wake-up if no estimate is available.", 14, muted), top = 6)
         } else if (kind == WidgetKind.Sleep && value == null && !loadingReadings) {
             body.place(text("An estimate appears after a night of phone inactivity.", 14, muted), top = 6)
         }
@@ -725,7 +725,7 @@ class MainActivity : Activity() {
                     !allowed && kind == WidgetKind.Feed -> "Turn on Feed Activity in Android Accessibility to log Reels."
                     !allowed -> "Allow Usage Access for Widgets to start recording."
                     readingError -> "Couldn't refresh your readings."
-                    kind == WidgetKind.Away -> "Away starts when Sleep finds today’s wake-up time."
+                    kind == WidgetKind.Away -> "Away starts at your estimated wake-up time or your scheduled wake-up if no estimate is available."
                     kind == WidgetKind.Sleep -> "Your first estimate appears after a night of phone inactivity."
                     kind == WidgetKind.Feed -> "Daily totals appear after you view Reels on Instagram."
                     else -> "Daily totals appear as you use your phone."
@@ -983,7 +983,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("dashboard", MODE_PRIVATE)
         val order = prefs.getString("order", null)?.split(",")?.mapNotNull { name ->
             WidgetKind.entries.find { it.name == name }
-        } ?: listOf(WidgetKind.Water, WidgetKind.Unlocks, WidgetKind.Sleep, WidgetKind.Away, WidgetKind.Feed)
+        } ?: listOf(WidgetKind.Unlocks, WidgetKind.Sleep, WidgetKind.Away, WidgetKind.Feed, WidgetKind.Water)
         if (!gallery) {
             body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted), top = 16)
             if (readingError) body.place(actionRow("Couldn't refresh readings", "Try again") { retryReadings() })
@@ -1021,8 +1021,12 @@ class MainActivity : Activity() {
                     WidgetKind.Feed -> R.drawable.ic_panels_top_left
                     WidgetKind.Unlocks -> R.drawable.ic_lock_keyhole
                 }
-                body.place(listRow(feature.title, if (value == null) emptyReadingLabel(feature) else data.label,
-                    value, icon) { showDashboard(feature) })
+                val detail = if (value == null) emptyReadingLabel(feature) else data.label
+                val large = resources.configuration.fontScale > 1.3f
+                val row = listRow(feature.title, if (large && value == null) null else detail,
+                    value, icon) { showDashboard(feature) }
+                if (large && value == null) row.contentDescription = "${feature.title}, $detail"
+                body.place(row)
                 data.water?.let { water ->
                     body.place(android.widget.ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
                         max = water.goal
