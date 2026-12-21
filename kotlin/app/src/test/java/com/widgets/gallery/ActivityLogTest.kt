@@ -11,6 +11,17 @@ class ActivityLogTest {
     private val yesterday = today.minusDays(1)
     private val utc = ZoneId.of("UTC")
 
+    @Test fun dashboardSummarizesOnlyRecordedDaysInTheLastWeek() {
+        val days = historyDates(today, 8).map { LogDay(it, null) }
+        assertNull(DashboardWeek(ActivityLog(days)).average)
+        val week = DashboardWeek(ActivityLog(days.mapIndexed { index, day ->
+            day.copy(value = mapOf(0 to 80, 4 to 31, 7 to 0)[index])
+        }))
+        assertEquals(2, week.count)
+        assertEquals(16, week.average)
+        assertEquals(today.minusDays(3), week.peak?.date)
+    }
+
     @Test fun showsNewestDatesFirstIncludingGaps() {
         val days = historyDates(today, 90).map { day(it) }
         val log = unlockLog(days, today, 0)

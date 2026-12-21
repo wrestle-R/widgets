@@ -42,6 +42,7 @@ import com.widgets.gallery.AppPage as Screen
 
 class MainActivity : Activity() {
     private val ui by lazy { GalleryStyle(this) }
+    private val dashboard by lazy { DashboardViews(this, ui) }
     private val updates by lazy { UpdatePrompt(this, ::showPicker) }
     private val manager by lazy { AppWidgetManager.getInstance(this) }
     private lateinit var scroll: ScrollView
@@ -569,35 +570,53 @@ class MainActivity : Activity() {
         val current = currentReading(kind)
         val allowed = trackingAllowed(kind)
         val label = when (kind) {
-            WidgetKind.Water -> "Water today · ml"
+            WidgetKind.Water -> "Water today"
             WidgetKind.Away -> "Screen off since waking"
             WidgetKind.Unlocks -> "Unlocks today"
             WidgetKind.Sleep -> current.sleep?.let { "Night ending ${wakeDate(it).format(logDateFormat)}" } ?: "Estimated sleep"
             WidgetKind.Feed -> "Items seen today"
         }
-        val value = current.away?.visibleDuration ?: current.sleep?.duration ?: current.count?.let(NumberFormat.getIntegerInstance()::format)
+        val log = activityLog()
+        val week = DashboardWeek(log)
+        val value = readingValue(current)
         val status = emptyReadingLabel(kind)
-        body.place(text(label, 14, muted))
-        if (value != null || (allowed && current.away == null)) {
-            body.place(text(value ?: status, if (value != null) 34 else 20, heading = true).apply {
-                fontFeatureSettings = "tnum"
-                if (value != null) letterSpacing = 0f
-            }, top = 3)
+        val detail = when {
+            current.away?.minutes == 0 -> "No screen-off breaks of a minute yet"
+            value == null -> status
+            current.water != null -> "${current.water.status} · Goal ${current.water.goal} ml"
+            current.sleep != null -> current.sleep.interval + if (current.label == "Saved estimate")
+                "\nSaved estimate" else "\nEstimated from phone inactivity"
+            current.away != null -> {
+                val away = current.away
+                val start = android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(java.util.Date(away.start))
+                val source = if (away.scheduled) "Scheduled wake-up" else "Estimated wake-up"
+                val longest = away.periods.maxOfOrNull { (it.end - it.start) / 60000 }
+                "$source at $start" + if (longest != null) "\nLongest break · $longest min" else ""
+            }
+            kind == WidgetKind.Unlocks -> week.days.getOrNull(5)?.value?.let { "Yesterday · ${formatLogValue(it)}" }
+            else -> null
         }
+        val hero = dashboard.hero(kind, label, value, detail)
+        body.place(hero)
         current.water?.let {
-            body.place(WaterView(this@MainActivity, it, pour, ::changeWater), top = 8, height = 196)
+            hero.place(dashboard.meter(kind, it.fraction), top = 12, height = 7)
+            body.place(WaterView(this@MainActivity, it, pour, ::changeWater), top = 8, height = 164)
             waterButtons(it)
         }
-        if (kind == WidgetKind.Away && current.away != null) {
-            val wake = sleepReading.sleep?.takeIf { wakeDate(it) == LocalDate.now() }
-            if (wake != null) {
-                val time = android.text.format.DateFormat.getTimeFormat(this@MainActivity).format(java.util.Date(wake.wakeTime))
-                body.place(text("Wake-up at $time · From Sleep", 13, muted), top = 2)
+        current.away?.let { day ->
+            val elapsed = day.now - day.start
+            if (elapsed > 0) {
+                val fraction = day.periods.sumOf { it.end - it.start }.toFloat() / elapsed
+                hero.place(dashboard.meter(kind, fraction), top = 14, height = 8)
+                hero.place(text("${Math.round(100 * fraction)}% of waking time off screen", 13, muted), top = 8)
             }
         }
-        if (current.sleep != null) {
-            val detail = if (current.label == "Saved estimate") "Saved estimate" else "Estimated from phone inactivity"
-            body.place(text(detail, 13, muted), top = 2)
+        if (kind == WidgetKind.Feed && current.count != null) {
+            FeedSource.entries.sortedByDescending { current.countFor(it.design) }.forEach { source ->
+                val n = current.countFor(source.design)
+                hero.place(text("${source.label}   ${formatLogValue(n)}", 14), top = 10)
+                hero.place(dashboard.meter(kind, (n ?: 0).toFloat() / current.count.coerceAtLeast(1)), top = 4, height = 5)
+            }
         }
         if (!allowed) {
             val message = when (kind) {
@@ -619,36 +638,22 @@ class MainActivity : Activity() {
             body.place(text("An estimate appears after a night of phone inactivity.", 14, muted), top = 6)
         }
 
+        if (week.count > 0) {
+            body.place(dashboard.week(kind, week) { n ->
+                if (kind == WidgetKind.Water && n != null) "${formatLogValue(n)} ml" else formatLogValue(n)
+            }, top = 14)
+        }
+        body.place(actionRow(logLabel(), if (log.latest == null) null else "Daily readings") { openLog(log) }, top = 10)
+        body.divider()
         val count = kind.ids(this@MainActivity).size
         val widgets = if (count == 0) "Add widget" else "Home screen widgets"
         body.place(actionRow(widgets, if (count == 0) null else resources.getQuantityString(R.plurals.placed_widgets, count, count)) {
             if (count == 0) startNewWidget() else navigate(Screen.Widgets)
-        }, top = 10)
-        body.divider()
-
-        val log = activityLog()
-        val entries = log.recent(3).filter { it.value != null }
-        if (entries.isEmpty()) {
-            body.place(actionRow(logLabel()) { openLog(log) })
-        } else {
-            body.place(actionRow(logLabel(), "Daily readings") { openLog(log) }, top = 4)
-            entries.forEach { day ->
-                body.divider()
-                body.place(logRow(day))
-            }
-        }
-        if (kind == WidgetKind.Feed && current.count != null) {
-            body.divider()
-            body.place(actionRow("By feed") {
-                val labels = FeedSource.entries.map { source ->
-                    val countForFeed = current.countFor(source.design)?.let(NumberFormat.getIntegerInstance()::format) ?: "No data"
-                    "${source.label}  ·  $countForFeed"
-                }
-                showPicker(AlertDialog.Builder(this@MainActivity).setTitle("Today by feed")
-                    .setItems(labels.toTypedArray(), null).setPositiveButton("Done", null))
-            })
-        }
+        })
     }
+
+    private fun readingValue(data: Reading): String? = data.water?.let { "${it.ml} ml" }
+        ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.let(NumberFormat.getIntegerInstance()::format)
 
     private val logDateFormat get() = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 
@@ -976,6 +981,44 @@ class MainActivity : Activity() {
             button("Undo") { changeWater(true) }.apply { isEnabled = water.ml > 0 })), top = 6)
     }
 
+    private fun dashboardTiles(features: List<WidgetKind>) = with(ui) {
+        val large = resources.configuration.fontScale > 1.3f
+        fun tile(feature: WidgetKind, wide: Boolean): View {
+            val data = currentReading(feature)
+            val value = readingValue(data)
+            val detail = when {
+                data.away?.minutes == 0 -> "No breaks yet"
+                value == null -> emptyReadingLabel(feature)
+                data.water != null -> data.water.status
+                data.sleep != null -> "Night ending ${wakeDate(data.sleep).format(DateTimeFormatter.ofPattern("d MMM"))}"
+                feature == WidgetKind.Feed -> if (data.label == "Tracking off") data.label else "Items seen today"
+                feature == WidgetKind.Unlocks -> history.firstOrNull { it.date == LocalDate.now().minusDays(1) }?.unlocks
+                    ?.let { "Yesterday · $it" } ?: "Unlocks today"
+                else -> data.label
+            }
+            if (large) return listRow(feature.title, null, value) {
+                showDashboard(feature)
+            }.apply { contentDescription = listOfNotNull(feature.title, value, detail).joinToString(", ") }
+            return dashboard.tile(feature, value, detail, wide, data) { showDashboard(feature) }
+        }
+        if (large || resources.configuration.screenWidthDp < 350 && resources.configuration.fontScale > 1.1f) {
+            features.forEach { body.place(tile(it, true), top = 6) }
+        } else {
+            val first = features.size % 2
+            if (first == 1) body.place(tile(features.first(), true), top = 12)
+            features.drop(first).chunked(2).forEach { pair ->
+                body.place(LinearLayout(this@MainActivity).apply {
+                    isBaselineAligned = false
+                    pair.forEachIndexed { index, feature ->
+                        addView(tile(feature, false), LinearLayout.LayoutParams(0, -1, 1f).apply {
+                            if (index > 0) marginStart = dp(10)
+                        })
+                    }
+                }, top = 10)
+            }
+        }
+    }
+
     private fun renderHome() = with(ui) {
         body.place(equalRow(listOf("Dashboard", "Widgets").mapIndexed { i, title ->
             button(title, selected = gallery == (i == 1)) {
@@ -992,6 +1035,7 @@ class MainActivity : Activity() {
         if (!gallery) {
             body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted), top = 16)
             if (readingError) body.place(actionRow("Couldn't refresh readings", "Try again") { retryReadings() })
+            dashboardTiles(order.filter { prefs.getBoolean(it.name, true) })
         } else body.place(text("Choose a design to customize. Sample readings shown.", 14, muted), top = 14)
         for (feature in order) {
             if (gallery) {
@@ -1022,54 +1066,6 @@ class MainActivity : Activity() {
                     post { scrollTo(strips[feature] ?: 0, 0) }
                     setOnScrollChangeListener { _, x, _, _, _ -> strips[feature] = x }
                 })
-            } else if (prefs.getBoolean(feature.name, true)) {
-                val data = currentReading(feature)
-                val value = data.water?.let { "${it.ml} ml" } ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.toString()
-                val icon = when (feature) {
-                    WidgetKind.Water -> R.drawable.ic_water
-                    WidgetKind.Sleep -> R.drawable.ic_moon
-                    WidgetKind.Away -> R.drawable.ic_away
-                    WidgetKind.Feed -> R.drawable.ic_panels_top_left
-                    WidgetKind.Unlocks -> R.drawable.ic_lock_keyhole
-                }
-                val detail = if (value == null && data.away == null) emptyReadingLabel(feature) else data.label
-                val large = resources.configuration.fontScale > 1.3f
-                val row = listRow(feature.title, if (large && value == null) null else detail,
-                    value, icon) { showDashboard(feature) }
-                if (large && value == null) row.contentDescription = "${feature.title}, $detail"
-                val trend = when (feature) {
-                    WidgetKind.Unlocks -> data.buckets
-                    WidgetKind.Sleep -> history.takeLast(7).map { it.sleepMinutes }
-                    WidgetKind.Away -> history.takeLast(7).map { it.awayMinutes }
-                    else -> emptyList()
-                }
-                if (!large && resources.configuration.screenWidthDp >= 360 && trend.count { it != null } >= 2) {
-                    row.addView(object : View(this@MainActivity) {
-                        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                        override fun onDraw(canvas: android.graphics.Canvas) {
-                            val peak = (trend.filterNotNull().maxOrNull() ?: 1).coerceAtLeast(1)
-                            val slot = width.toFloat() / trend.size
-                            trend.forEachIndexed { i, n ->
-                                if (n != null) {
-                                    paint.color = if (i == trend.lastIndex) accent else muted
-                                    val bar = (height * n.toFloat() / peak).coerceAtLeast(dp(2).toFloat())
-                                    canvas.drawRoundRect(i * slot, height - bar, (i + .65f) * slot,
-                                        height.toFloat(), 3f, 3f, paint)
-                                }
-                            }
-                        }
-                    }, 2, LinearLayout.LayoutParams(dp(42), dp(20)))
-                }
-                body.place(row)
-                data.water?.let { water ->
-                    body.place(android.widget.ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
-                        max = water.goal
-                        progress = water.ml
-                        progressTintList = ColorStateList.valueOf(accent)
-                    })
-                    waterButtons(water)
-                }
-                body.divider()
             }
         }
         if (!gallery) body.place(actionRow("Edit dashboard") {

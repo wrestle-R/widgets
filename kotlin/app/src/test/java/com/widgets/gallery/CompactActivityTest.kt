@@ -29,6 +29,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w320dp-h640dp")
 class CompactActivityTest {
+    @Test fun waterActionsStayInsideTheWaterDashboard() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            refresh(activity)
+            assertFalse(views(activity.window.decorView).any { it is WaterView })
+            assertEquals(null, find(activity, "+ 250 ml"))
+            assertEquals(null, find(activity, "Undo"))
+            click(activity, "Water Drink,")
+            assertNotNull(find(activity, "Last 7 days"))
+            click(activity, "+ 250 ml")
+            assertEquals(250, Drinks.today(activity).ml)
+            click(activity, "Undo")
+            assertEquals(0, Drinks.today(activity).ml)
+            click(activity, "Back to Today")
+            assertEquals(null, find(activity, "+ 250 ml"))
+        }
+    }
+
     @Test fun homeFitsAllFourEntriesWithReadableAndroidTouchTargets() {
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
             val activity = controller.get()

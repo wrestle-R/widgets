@@ -31,3 +31,11 @@ internal fun sleepLog(days: List<HistoryDay>, live: SleepEstimate?, zone: ZoneId
 }
 
 internal fun reelsLog(days: List<HistoryDay>) = ActivityLog(days.map { LogDay(it.date, it.reels) })
+
+internal class DashboardWeek(log: ActivityLog) {
+    val days = log.days.takeLast(7)
+    private val readings = days.mapNotNull { it.value }
+    val count = readings.size
+    val average = if (count > 0) Math.round(readings.average()).toInt() else null
+    val peak = days.filter { it.value != null }.maxByOrNull { requireNotNull(it.value) }
+}
