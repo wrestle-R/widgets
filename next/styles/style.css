@@ -33,10 +33,10 @@ svg { flex:none; }
 nav { display:flex; gap:28px; align-items:center; font-size:14px; color:var(--quiet); }
 nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
 .icon-link { display:grid; place-items:center; width:38px; height:38px; border:1px solid var(--line); border-radius:8px; }
-.hero { position:relative; isolation:isolate; overflow:hidden; background-color:#090b0d; background-image:var(--glass); background-size:cover; background-position:center 60%; border-bottom:1px solid var(--line); }
+.hero { position:relative; isolation:isolate; overflow:hidden; background-color:#090b0d; background-image:var(--hero-dark); background-size:cover; background-position:center 60%; border-bottom:1px solid var(--line); }
 .hero::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg,#090b0d 0%,#090b0de8 30%,#090b0d48 67%,#090b0d30),linear-gradient(0deg,#090b0db8,transparent 32%); }
 .hero-inner { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:center; min-height:650px; }
-.hero-copy { position:relative; z-index:1; padding-block:64px; animation:enter .65s ease-out both; }
+.hero-copy { position:relative; z-index:1; padding-block:64px; animation:enter .45s ease-out both; }
 .platform { color:#dddddf; display:flex; align-items:center; gap:9px; font-size:13px; font-weight:550; }
 .platform span { width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 14px #dddddf74; }
 .hero h1 { margin-top:25px; font-size:clamp(76px,10.4vw,156px); line-height:.82; font-weight:590; letter-spacing:-.09em; }
@@ -98,7 +98,10 @@ nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
 .release-history li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:20px 0; border-bottom:1px solid var(--line); }
 .release-history h3 { font-size:25px; margin-bottom:4px; }
 .release-history .actions { margin:0; }
-@keyframes enter { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:translateY(0); } }
+.not-found { min-height:calc(100dvh - 155px); display:flex; align-items:center; justify-content:center; gap:20px; }
+.not-found h1 { font-size:24px; font-weight:500; padding-inline-end:20px; border-inline-end:1px solid var(--line); }
+.not-found h2 { font-size:14px; font-weight:400; color:var(--quiet); }
+@keyframes enter { from { transform:translateY(12px); } to { transform:translateY(0); } }
 @media(max-width:950px) {
   .wrap { width:calc(100% - 56px); }
   .hero-inner { min-height:590px; }
@@ -146,6 +149,10 @@ nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
 .hero-orbit { transform:translateY(14px); }
 .hero-signal { height:110px; grid-column:1/-1; width:78%; justify-self:center; }
 .unlock-tile { position:relative; min-width:0; padding:clamp(7px,10%,20px); overflow:hidden; isolation:isolate; background:rgb(24 24 27 / var(--tile-opacity,1)); }
+.unlock-tile:not([data-design=classic]) .tile-icon,
+.unlock-tile:not([data-design=terminal]) .terminal-title,
+.unlock-tile:not([data-design=orbit]) .orbit-ring,
+.unlock-tile:not([data-design=signal]) .signal-bars { display:none; }
 .tile-reading { position:relative; z-index:1; min-width:0; max-width:100%; }
 .tile-reading strong { display:block; font:600 clamp(28px,6vw,61px)/.96 var(--display); letter-spacing:-.075em; font-variant-numeric:tabular-nums; }
 .tile-reading small { color:#ccccd0; display:block; font-size:11px; margin-top:5px; line-height:1.25; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
@@ -178,11 +185,11 @@ nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
 .unlock-tile[data-shape=compact] .tile-reading strong { font-size:25px; }
 .unlock-tile[data-shape=compact] .tile-reading small,.unlock-tile[data-shape=compact] .tile-icon,
 .unlock-tile[data-shape=compact] .terminal-title { display:none; }
-.unlock-tile[data-shape=compact] .signal-bars { display:flex; inset:auto 11% 9%; height:16%; gap:2px; }
+.unlock-tile[data-shape=compact][data-design=signal] .signal-bars { display:flex; inset:auto 11% 9%; height:16%; gap:2px; }
 .unlock-tile[data-shape=compact][data-design=signal] .tile-reading { transform:translateY(-3px); }
 .unlock-tile[data-shape=compact][data-design=terminal]::after { height:8px; width:4px; bottom:7px; right:7px; }
 .sized { --cell:clamp(51px,7.6vw,69px); width:calc(var(--cell)*var(--size-width)); height:calc(var(--cell)*var(--size-height)); max-width:100%; }
-.resize-stage[data-light=true] { background:#e7e7ed var(--glass-light) center/cover no-repeat; background-blend-mode:luminosity; }
+.resize-stage[data-light=true] { background-color:#e7e7ed; background-image:var(--stage-light); background-position:center; background-size:cover; background-repeat:no-repeat; background-blend-mode:luminosity; }
 @media(max-width:680px) {
   .hero-product { padding-block:40px; }
   .hero-tiles { width:min(78%,340px); }
@@ -192,7 +199,6 @@ nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
   .tile-reading small { font-size:9px; }
   .unlock-tile[data-design=orbit] .tile-reading strong { font-size:clamp(26px,7.6vw,42px); }
 }
-
 
 :root[data-site-theme="light"] {
   color-scheme: light;
@@ -210,7 +216,10 @@ nav a:hover,.footer a:hover,.android-version:hover { color:var(--ink); }
   --accent-hover:#41414d;
 }
 .site-theme-toggle { background:var(--control); color:var(--ink); }
-:root[data-site-theme="light"] .hero { background-color:#efeff2; background-image:var(--glass-light); background-blend-mode:luminosity; }
+.site-theme-toggle .theme-icon-moon { display:none; }
+:root[data-site-theme="light"] .site-theme-toggle .theme-icon-sun { display:none; }
+:root[data-site-theme="light"] .site-theme-toggle .theme-icon-moon { display:block; }
+:root[data-site-theme="light"] .hero { background-color:#efeff2; background-image:var(--hero-light); background-blend-mode:luminosity; }
 :root[data-site-theme="light"] .hero::before { background:linear-gradient(110deg,#f7f7f9 5%,#f7f7f9db 45%,#f7f7f94d 100%); }
 :root[data-site-theme="light"] :is(.platform,.lead) { color:var(--quiet); }
 :root[data-site-theme="light"] .secondary { background:#fff9; }
