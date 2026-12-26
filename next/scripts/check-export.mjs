@@ -83,6 +83,11 @@ for (const file of htmlFiles) {
   }
 
   if (isReleases) {
+    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join("");
+    assert(!/\.(hero|gallery|widget-choice|unlock-tile|suggest)\b/.test(css), `${rel}: unexpected home styles`);
+    for (const selector of [".release-header>p", ".release-history", ".actions", ".button", ".secondary"]) {
+      assert(css.includes(selector), `${rel}: missing release styles for ${selector}`);
+    }
     assert(html.includes("https://api.github.com/repos/wrestle-R/widgets/releases"), `${rel}: missing releases API fetch`);
     assert(html.includes("No published releases yet."), `${rel}: missing empty-state fallback`);
     assert(html.includes("GitHub releases"), `${rel}: missing error-state fallback link`);
