@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,7 @@ import android.util.SizeF
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowInsets
 import android.window.OnBackInvokedCallback
@@ -1034,6 +1036,30 @@ class MainActivity : Activity() {
         }
     }
 
+    // Both the page and each strip scroll. Wait until the tile intersects both viewports.
+    private class GalleryPreview(context: Context, private val load: () -> android.graphics.Bitmap) :
+        ImageView(context), ViewTreeObserver.OnPreDrawListener {
+        private val visible = Rect()
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (drawable == null) viewTreeObserver.addOnPreDrawListener(this)
+        }
+
+        override fun onDetachedFromWindow() {
+            viewTreeObserver.removeOnPreDrawListener(this)
+            super.onDetachedFromWindow()
+        }
+
+        override fun onPreDraw(): Boolean {
+            if (getGlobalVisibleRect(visible)) {
+                viewTreeObserver.removeOnPreDrawListener(this)
+                setImageBitmap(load())
+            }
+            return true
+        }
+    }
+
     private fun renderHome() = with(ui) {
         body.place(equalRow(listOf("Dashboard", "Widgets").mapIndexed { i, title ->
             button(title, selected = gallery == (i == 1)) {
@@ -1069,14 +1095,15 @@ class MainActivity : Activity() {
                 feature.designs(this@MainActivity).forEach { design ->
                     val style = Appearance(light = light, design = design.id)
                     val cacheKey = GalleryBitmapKey(feature, design.id, width, light)
-                    val previewBitmap = galleryBitmaps.getOrPut(cacheKey) {
+                    val preview = galleryBitmaps[cacheKey]?.let {
+                        ImageView(this@MainActivity).apply { setImageBitmap(it) }
+                    } ?: GalleryPreview(this@MainActivity) {
                         UnlockArt.bitmap(SizeF(width.toFloat(), 138f), design, sampleReading, style)
+                            .also { galleryBitmaps[cacheKey] = it }
                     }
                     val tile = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
-                        place(ImageView(context).apply {
-                            setImageBitmap(previewBitmap)
-                        }, height = 138)
+                        place(preview, height = 138)
                         place(text(design.title, 14), top = 6)
                         buttonSemantics(this, "Customize ${design.title}")
                         setOnClickListener { kind = feature; startNewWidget(design.id) }
