@@ -7,68 +7,11 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.SizeF
-import java.time.ZoneId
-import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object UnlockArt {
-    private data class StaticRenderKey(
-        val width: Int,
-        val height: Int,
-        val design: Design,
-        val reading: Reading,
-        val appearance: Appearance,
-        val locale: Locale,
-        val zoneId: ZoneId,
-    )
-
-    private object StaticBitmapCache {
-        private val lock = Any()
-        private var key: StaticRenderKey? = null
-        private var bitmap: Bitmap? = null
-
-        fun copy(key: StaticRenderKey): Bitmap? = synchronized(lock) {
-            if (this.key != key) {
-                bitmap?.recycle()
-                this.bitmap = null
-                this.key = key
-                null
-            } else {
-                bitmap?.let { cached ->
-                    cached.copy(Bitmap.Config.ARGB_8888, true)
-                        ?: error("Cached widget bitmap could not be copied")
-                }
-            }
-        }
-
-        fun store(key: StaticRenderKey, bitmap: Bitmap) {
-            synchronized(lock) {
-                if (this.key == key && this.bitmap == null) {
-                    this.bitmap = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-                        ?: error("Widget bitmap could not be cached")
-                }
-            }
-        }
-    }
-
-    private fun Reading.snapshot() = copy(
-        buckets = buckets.toList(),
-        dailyUnlocks = dailyUnlocks.toMap(),
-        sleep = sleep?.copy(periods = sleep.periods.toList()),
-        away = away?.copy(periods = away.periods.toList()),
-    )
-
     fun bitmap(size: SizeF, design: Design, reading: Reading, appearance: Appearance, pour: Pour? = null): Bitmap {
-        val cacheable = pour == null && design.id != "signal"
-        val renderReading = if (cacheable) reading.snapshot() else reading
-        val key = if (cacheable) {
-            StaticRenderKey(
-                size.width.toRawBits(), size.height.toRawBits(), design, renderReading, appearance,
-                Locale.getDefault(Locale.Category.FORMAT), ZoneId.systemDefault(),
-            )
-        } else null
-        key?.let { StaticBitmapCache.copy(it)?.let { return it } }
         val scale = min(2.3f, 440f / maxOf(size.width, size.height))
         val bitmap = Bitmap.createBitmap(
             (size.width * scale).roundToInt().coerceAtLeast(1),
@@ -78,11 +21,9 @@ internal object UnlockArt {
         val canvas = Canvas(bitmap).apply {
             scale(bitmap.width / size.width, bitmap.height / size.height)
         }
-        val water = renderReading.water
-        if (water != null) {
-            WaterArt(canvas, size.width, size.height, design.id, water, appearance, pour).draw()
-        } else Layout(canvas, size.width, size.height, design, renderReading, appearance).draw()
-        key?.let { StaticBitmapCache.store(it, bitmap) }
+        if (reading.water != null) {
+            WaterArt(canvas, size.width, size.height, design.id, reading.water, appearance, pour).draw()
+        } else Layout(canvas, size.width, size.height, design, reading, appearance).draw()
         return bitmap
     }
 
