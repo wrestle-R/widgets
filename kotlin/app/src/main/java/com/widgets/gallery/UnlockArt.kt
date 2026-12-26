@@ -7,6 +7,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.SizeF
+import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -27,14 +29,30 @@ internal object UnlockArt {
         return bitmap
     }
 
-    // One refresh-scoped entry shares read-only RemoteViews artwork without a process-wide bitmap cache.
+    // A refresh shares a reading snapshot across IDs, each of which can request several sizes.
+    // RemoteViews can still own evicted bitmaps, so only drop references here.
     internal class RefreshBatch {
-        private var lastSizeWidth = 0
-        private var lastSizeHeight = 0
-        private var lastDesign: Design? = null
-        private var lastReading: Reading? = null
-        private var lastAppearance: Appearance? = null
-        private var lastBitmap: Bitmap? = null
+        private class Entry(
+            val size: SizeF,
+            val design: Design,
+            val reading: Reading,
+            val appearance: Appearance,
+        ) {
+            // Sleep labels are formatted with the system defaults at draw time.
+            private val zone = reading.sleep?.let { ZoneId.systemDefault() }
+            private val locale = reading.sleep?.let { Locale.getDefault(Locale.Category.FORMAT) }
+
+            val bitmap = UnlockArt.bitmap(size, design, reading, appearance)
+            val bytes = bitmap.allocationByteCount
+            private val generation = bitmap.generationId
+
+            fun valid() = !bitmap.isRecycled && bitmap.generationId == generation &&
+                (reading.sleep == null ||
+                    (zone == ZoneId.systemDefault() && locale == Locale.getDefault(Locale.Category.FORMAT)))
+        }
+
+        private val entries = ArrayList<Entry>(MAX_ENTRIES)
+        private var bytes = 0
 
         @Synchronized
         fun render(
@@ -44,33 +62,37 @@ internal object UnlockArt {
             appearance: Appearance,
             pour: Pour? = null,
         ): Bitmap {
-            val reusable = pour == null && design.id != "signal"
-            val cached = lastBitmap
-            if (reusable &&
-                cached != null &&
-                lastSizeWidth == size.width.toRawBits() &&
-                lastSizeHeight == size.height.toRawBits() &&
-                lastDesign == design &&
-                lastReading === reading &&
-                lastAppearance == appearance
-            ) {
-                return cached
+            if (pour != null || design.id == "signal") {
+                return bitmap(size, design, reading, appearance, pour)
             }
 
-            lastBitmap = null
-            lastDesign = null
-            lastReading = null
-            lastAppearance = null
-            val rendered = UnlockArt.bitmap(size, design, reading, appearance, pour)
-            if (reusable) {
-                lastSizeWidth = size.width.toRawBits()
-                lastSizeHeight = size.height.toRawBits()
-                lastDesign = design
-                lastReading = reading
-                lastAppearance = appearance
-                lastBitmap = rendered
+            for (i in entries.lastIndex downTo 0) {
+                val entry = entries[i]
+                if (entry.size != size || entry.reading !== reading || entry.design != design ||
+                    entry.appearance != appearance
+                ) continue
+                if (!entry.valid()) {
+                    bytes -= entries.removeAt(i).bytes
+                    break
+                }
+                if (i != entries.lastIndex) entries.add(entries.removeAt(i))
+                return entry.bitmap
             }
-            return rendered
+
+            val entry = Entry(size, design, reading, appearance)
+            if (entry.bytes <= MAX_BYTES) {
+                while (entries.size >= MAX_ENTRIES || bytes + entry.bytes > MAX_BYTES) {
+                    bytes -= entries.removeAt(0).bytes
+                }
+                entries.add(entry)
+                bytes += entry.bytes
+            }
+            return entry.bitmap
+        }
+
+        private companion object {
+            const val MAX_ENTRIES = 8
+            const val MAX_BYTES = 2 * 1024 * 1024
         }
     }
 

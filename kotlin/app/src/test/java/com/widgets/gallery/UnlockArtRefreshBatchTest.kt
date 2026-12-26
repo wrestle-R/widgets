@@ -3,6 +3,8 @@ package com.widgets.gallery
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.SizeF
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import org.junit.Assert.assertArrayEquals
@@ -62,6 +64,130 @@ class UnlockArtRefreshBatchTest {
             assertNotSame(frameOne, frameTwo)
         } finally {
             rendered.forEach(Bitmap::recycle)
+        }
+    }
+
+    private val classic = Request(
+        SizeF(108f, 108f),
+        Design("classic", "Classic", "sample", 0xff60bbff.toInt()),
+        Reading.sample,
+        Appearance(design = "classic"),
+    )
+
+    private fun UnlockArt.RefreshBatch.draw(request: Request): Bitmap =
+        render(request.size, request.design, request.reading, request.appearance)
+
+    @Test
+    fun interleavedRequestsReuseOnlyMatchingArtwork() {
+        val batch = UnlockArt.RefreshBatch()
+        val requests = listOf(
+            classic,
+            classic.copy(size = SizeF(248f, 138f)),
+            classic.copy(appearance = classic.appearance.copy(light = true)),
+            classic.copy(design = classic.design.copy(accent = 0xffff0000.toInt())),
+            classic.copy(reading = classic.reading.copy()),
+            // Same output dimensions, opposite sides of the compact layout threshold.
+            classic.copy(size = SizeF(93.99f, 100f)),
+            classic.copy(size = SizeF(94f, 100f)),
+        )
+        val images = requests.map { batch.draw(it) }
+        try {
+            requests.forEachIndexed { i, request ->
+                for (j in 0 until i) assertNotSame(images[j], images[i])
+                assertSame(images[i], batch.draw(request))
+                val direct = render(request)
+                try {
+                    assertArrayEquals(pixels(direct), pixels(images[i]))
+                } finally {
+                    direct.recycle()
+                }
+            }
+        } finally {
+            images.forEach(Bitmap::recycle)
+        }
+    }
+
+    @Test
+    fun byteBudgetEvictsLeastRecentWithoutRecyclingRemoteViewsArtwork() {
+        val batch = UnlockArt.RefreshBatch()
+        fun large(side: Float) = classic.copy(size = SizeF(side, side))
+        // Each 440 x 440 allocation needs 774,400 bytes. Only two fit within 2 MiB.
+        val first = batch.draw(large(200f))
+        val second = batch.draw(large(210f))
+        val original = pixels(second)
+        assertSame(first, batch.draw(large(200f)))
+        val third = batch.draw(large(220f))
+        assertSame(first, batch.draw(large(200f)))
+        val replacement = batch.draw(large(210f))
+        try {
+            assertNotSame(second, replacement)
+            assertArrayEquals(original, pixels(second))
+            assertArrayEquals(original, pixels(replacement))
+        } finally {
+            listOf(first, second, third, replacement).forEach(Bitmap::recycle)
+        }
+    }
+
+    @Test
+    fun tinySizesAreAlsoBoundedByEntryCount() {
+        val batch = UnlockArt.RefreshBatch()
+        val requests = (32..40).map { classic.copy(size = SizeF(it.toFloat(), 32f)) }
+        val images = requests.map { batch.draw(it) }
+        val replacement = batch.draw(requests.first())
+        try {
+            assertNotSame(images.first(), replacement)
+            assertSame(images.last(), batch.draw(requests.last()))
+        } finally {
+            images.forEach(Bitmap::recycle)
+            replacement.recycle()
+        }
+    }
+
+    @Test
+    fun damagedOrRecycledArtworkIsRenderedAgain() {
+        val batch = UnlockArt.RefreshBatch()
+        val first = batch.draw(classic)
+        val expected = pixels(first)
+        first.eraseColor(0)
+        val replacement = batch.draw(classic)
+        assertArrayEquals(expected, pixels(replacement))
+        replacement.recycle()
+        val last = batch.draw(classic)
+        try {
+            assertArrayEquals(expected, pixels(last))
+        } finally {
+            first.recycle()
+            last.recycle()
+        }
+    }
+
+    @Test
+    fun sleepLabelsFollowTimeZoneAndLocaleWithinOneBatch() {
+        val previous = TimeZone.getDefault()
+        val format = Locale.getDefault(Locale.Category.FORMAT)
+        val batch = UnlockArt.RefreshBatch()
+        val sleep = classic.copy(
+            design = classic.design.copy(id = "sleep"),
+            reading = classic.reading.copy(isSleep = true, sleep = SleepEstimate(0L, 28_800_000L)),
+        )
+        val images = mutableListOf<Bitmap>()
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.US)
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val first = batch.draw(sleep).also(images::add)
+            assertSame(first, batch.draw(sleep))
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            val updated = batch.draw(sleep).also(images::add)
+            assertNotSame(first, updated)
+            assertArrayEquals(pixels(render(sleep).also(images::add)), pixels(updated))
+            Locale.setDefault(Locale.Category.FORMAT, Locale.FRANCE)
+            val localized = batch.draw(sleep).also(images::add)
+            assertNotSame(updated, localized)
+            assertArrayEquals(pixels(render(sleep).also(images::add)), pixels(localized))
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, format)
+            TimeZone.setDefault(previous)
+            images.forEach(Bitmap::recycle)
         }
     }
 
