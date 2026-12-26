@@ -35,6 +35,21 @@ const inspectorScript = `(() => {
   const themeBtns = Array.from(studio.querySelectorAll(".theme-control button"));
   if (!stage || !sized || !tile || !title || !desc || !widthInput || !heightInput || !opacityInput) return;
 
+  // The other hero background is only needed if the visitor switches themes.
+  const toggle = document.querySelector(".site-theme-toggle");
+  const warmHero = () => {
+    if (navigator.connection?.saveData) return;
+    const dark = document.documentElement.dataset.siteTheme !== "light";
+    const mobile = window.matchMedia("(max-width: 680px)").matches;
+    const image = new Image();
+    image.fetchPriority = "low";
+    image.src = ${JSON.stringify(withBase("/"))} + (dark ? "glass-light" : "substrate") + (mobile ? "-mobile" : "") + ".avif";
+    toggle.removeEventListener("pointerenter", warmHero);
+    toggle.removeEventListener("focus", warmHero);
+  };
+  toggle?.addEventListener("pointerenter", warmHero);
+  toggle?.addEventListener("focus", warmHero);
+
   let stageArtwork = null;
   const warmStageArtwork = () => {
     if (stageArtwork) return;
