@@ -27,6 +27,53 @@ internal object UnlockArt {
         return bitmap
     }
 
+    // One refresh-scoped entry shares read-only RemoteViews artwork without a process-wide bitmap cache.
+    internal class RefreshBatch {
+        private var lastSizeWidth = 0
+        private var lastSizeHeight = 0
+        private var lastDesign: Design? = null
+        private var lastReading: Reading? = null
+        private var lastAppearance: Appearance? = null
+        private var lastBitmap: Bitmap? = null
+
+        @Synchronized
+        fun render(
+            size: SizeF,
+            design: Design,
+            reading: Reading,
+            appearance: Appearance,
+            pour: Pour? = null,
+        ): Bitmap {
+            val reusable = pour == null && design.id != "signal"
+            val cached = lastBitmap
+            if (reusable &&
+                cached != null &&
+                lastSizeWidth == size.width.toRawBits() &&
+                lastSizeHeight == size.height.toRawBits() &&
+                lastDesign == design &&
+                lastReading === reading &&
+                lastAppearance == appearance
+            ) {
+                return cached
+            }
+
+            lastBitmap = null
+            lastDesign = null
+            lastReading = null
+            lastAppearance = null
+            val rendered = UnlockArt.bitmap(size, design, reading, appearance, pour)
+            if (reusable) {
+                lastSizeWidth = size.width.toRawBits()
+                lastSizeHeight = size.height.toRawBits()
+                lastDesign = design
+                lastReading = reading
+                lastAppearance = appearance
+                lastBitmap = rendered
+            }
+            return rendered
+        }
+    }
+
     private val mediumTypeface: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
     private val lightAccents = mapOf(

@@ -17,6 +17,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -298,6 +299,7 @@ internal object UnlockRefresh {
         for ((kind, ids) in widgets) {
             val updates = if (targets == null) ids.asList() else ids.filter(targets::contains)
             if (updates.isEmpty()) continue
+            val renderBatch = if (pour == null && updates.size > 1) UnlockArt.RefreshBatch() else null
             val reading = when (kind) {
                 WidgetKind.Unlocks -> history?.unlocks
                 WidgetKind.Sleep -> history?.sleep
@@ -316,7 +318,10 @@ internal object UnlockRefresh {
                 val frame = Frame(reading, appearance, options.keySet().associateWith { options.get(it) }, reading.sleep?.interval)
                 if (pour == null && frames[id] == frame) continue
                 val design = kind.design(context, appearance.design)
-                fun render(size: SizeF) = previewWidget(context, design, reading, appearance, size, pour).apply {
+                fun render(size: SizeF) = previewWidget(
+                    context, design, reading, appearance, size, pour,
+                    renderBatch?.render(size, design, reading, appearance, pour),
+                ).apply {
                     setOnClickPendingIntent(R.id.widget_art, click)
                 }
                 val sizes = if (Build.VERSION.SDK_INT >= 31) sizes(options) else emptyList()
@@ -421,9 +426,10 @@ internal fun previewWidget(
     appearance: Appearance,
     size: SizeF = SizeF(100f, 100f),
     pour: Pour? = null,
+    bitmap: Bitmap? = null,
 ): RemoteViews = RemoteViews(context.packageName, if (reading.water != null) R.layout.water_widget else R.layout.widget).apply {
     reading.water?.let { WaterAction.bind(context, this, it) }
-    setImageViewBitmap(R.id.widget_art, UnlockArt.bitmap(size, design, reading, appearance, pour))
+    setImageViewBitmap(R.id.widget_art, bitmap ?: UnlockArt.bitmap(size, design, reading, appearance, pour))
     setContentDescription(R.id.widget_art, reading.descriptionFor(design))
 }
 
