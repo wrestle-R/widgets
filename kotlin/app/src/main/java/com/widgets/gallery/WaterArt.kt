@@ -13,6 +13,20 @@ internal class WaterArt(
     private val pour: Pour? = null,
 ) {
     private companion object {
+        private data class HalftoneKey(
+            val step: Int,
+            val top: Int,
+            val depth: Int,
+            val waveShift: Int,
+            val startJ: Int,
+            val endJ: Int,
+            val endI: Int,
+            val color0: Int,
+            val color1: Int,
+            val color2: Int,
+            val color3: Int,
+        )
+
         val heavyTypeface: Typeface = Typeface.create(Typeface.DEFAULT, 950, false)
         val halftoneMatrix: FloatArray = intArrayOf(
             0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
@@ -21,6 +35,9 @@ internal class WaterArt(
             "        rr  ", "r     rrrro ", "rr  rrooooor", " rrrooooobor",
             " rroooooooww", "rr  oowwwww ", "r     rr    "
         )
+        private val halftoneCacheLock = Any()
+        private var cachedHalftoneKey: HalftoneKey? = null
+        private var cachedHalftone: Bitmap? = null
     }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
     private val b = min(w, h)
@@ -150,32 +167,8 @@ internal class WaterArt(
             val startJ = max(0, ((top - .115f * h) / step).toInt())
             val endJ = ceil(h / step).toInt()
             val endI = ceil(w / step).toInt()
-            val cols = endI + 1
-            val rows = (endJ - startJ + 1).coerceAtLeast(1)
-            val pixels = IntArray(cols * rows)
             val waveShift = phase * energy
-            var offset = 0
-            for (j in startJ..endJ) {
-                val y = j * step
-                val band = (y - top) / depth * 3.5f
-                val jRow = (j and 3) shl 2
-                val jSin1 = j * .07f + waveShift
-                val jSin2 = j * .27f
-                for (i in 0..endI) {
-                    val v = band + .52f * sin(i * .09f + jSin1) + .33f * sin(jSin2 - i * .16f)
-                    val index = (v + halftoneMatrix[(i and 3) + jRow]).toInt().coerceIn(0, 3)
-                    pixels[offset++] = palette[index]
-                }
-            }
-            val grid = Bitmap.createBitmap(pixels, cols, rows, Bitmap.Config.ARGB_8888)
-            val prevFilter = p.isFilterBitmap
-            val prevAa = p.isAntiAlias
-            p.isFilterBitmap = false
-            p.isAntiAlias = false
-            c.drawBitmap(grid, null, RectF(0f, startJ * step, cols * step, (endJ + 1) * step), p)
-            p.isFilterBitmap = prevFilter
-            p.isAntiAlias = prevAa
-            grid.recycle()
+            drawHalftone(startJ, endJ, endI, step, top, depth, waveShift, palette, pour == null)
         } else {
             p.shader = LinearGradient(0f, top, 0f, h, sea, palette.last(), Shader.TileMode.CLAMP)
             c.drawRect(0f, 0f, w, h, p)
@@ -225,6 +218,89 @@ internal class WaterArt(
             val y = surface(.75f) - b * f * (1-f) * (.27f + i%5 * .15f)
             p.color = if (i%3 == 0) foam else palette[i%2]
             if (f > 0 && f < 1) c.drawRect(x,y,x+step,y+step,p)
+        }
+    }
+
+    private fun drawHalftone(
+        startJ: Int,
+        endJ: Int,
+        endI: Int,
+        step: Float,
+        top: Float,
+        depth: Float,
+        waveShift: Float,
+        palette: IntArray,
+        cacheable: Boolean,
+    ) {
+        if (!cacheable) {
+            val grid = createHalftoneBitmap(startJ, endJ, endI, step, top, depth, waveShift, palette)
+            drawHalftoneBitmap(grid, startJ, endJ, endI, step, recycle = true)
+            return
+        }
+        val key = HalftoneKey(
+            step.toRawBits(), top.toRawBits(), depth.toRawBits(), waveShift.toRawBits(),
+            startJ, endJ, endI, palette[0], palette[1], palette[2], palette[3],
+        )
+        synchronized(halftoneCacheLock) {
+            var grid = if (key == cachedHalftoneKey) cachedHalftone else null
+            if (grid == null) {
+                grid = createHalftoneBitmap(startJ, endJ, endI, step, top, depth, waveShift, palette)
+                cachedHalftone?.recycle()
+                cachedHalftoneKey = key
+                cachedHalftone = grid
+            }
+            drawHalftoneBitmap(grid, startJ, endJ, endI, step, recycle = false)
+        }
+    }
+
+    private fun createHalftoneBitmap(
+        startJ: Int,
+        endJ: Int,
+        endI: Int,
+        step: Float,
+        top: Float,
+        depth: Float,
+        waveShift: Float,
+        palette: IntArray,
+    ): Bitmap {
+        val cols = endI + 1
+        val rows = (endJ - startJ + 1).coerceAtLeast(1)
+        val pixels = IntArray(cols * rows)
+        var offset = 0
+        for (j in startJ..endJ) {
+            val y = j * step
+            val band = (y - top) / depth * 3.5f
+            val jRow = (j and 3) shl 2
+            val jSin1 = j * .07f + waveShift
+            val jSin2 = j * .27f
+            for (i in 0..endI) {
+                val v = band + .52f * sin(i * .09f + jSin1) + .33f * sin(jSin2 - i * .16f)
+                val index = (v + halftoneMatrix[(i and 3) + jRow]).toInt().coerceIn(0, 3)
+                pixels[offset++] = palette[index]
+            }
+        }
+        return Bitmap.createBitmap(pixels, cols, rows, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun drawHalftoneBitmap(
+        grid: Bitmap,
+        startJ: Int,
+        endJ: Int,
+        endI: Int,
+        step: Float,
+        recycle: Boolean,
+    ) {
+        val cols = endI + 1
+        val prevFilter = p.isFilterBitmap
+        val prevAa = p.isAntiAlias
+        try {
+            p.isFilterBitmap = false
+            p.isAntiAlias = false
+            c.drawBitmap(grid, null, RectF(0f, startJ * step, cols * step, (endJ + 1) * step), p)
+        } finally {
+            p.isFilterBitmap = prevFilter
+            p.isAntiAlias = prevAa
+            if (recycle) grid.recycle()
         }
     }
 
