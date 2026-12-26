@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { Activity, Circle, LockKeyholeOpen, Moon, SlidersHorizontal, Sun, Terminal, Ticket } from "lucide-react";
 import designs from "../../shared/widgets.json";
+import { withBase } from "../lib/links";
 
 type Design = (typeof designs)[number];
 
@@ -34,6 +35,15 @@ const inspectorScript = `(() => {
   const themeBtns = Array.from(studio.querySelectorAll(".theme-control button"));
   if (!stage || !sized || !tile || !title || !desc || !widthInput || !heightInput || !opacityInput) return;
 
+  let stageArtwork = null;
+  const warmStageArtwork = () => {
+    if (stageArtwork) return;
+    stageArtwork = new Image();
+    stageArtwork.decoding = "async";
+    stageArtwork.setAttribute("fetchpriority", "low");
+    stageArtwork.src = ${JSON.stringify(withBase("/glass-light"))} + (window.matchMedia("(max-width: 680px)").matches ? "-mobile" : "") + ".avif";
+  };
+
   const updateShape = () => {
     const w = Number(widthInput.value);
     const h = Number(heightInput.value);
@@ -47,6 +57,7 @@ const inspectorScript = `(() => {
 
   for (const btn of choices) {
     btn.addEventListener("click", () => {
+      warmStageArtwork();
       for (const other of choices) other.setAttribute("aria-pressed", String(other === btn));
       tile.dataset.design = btn.dataset.design || "classic";
       tile.style.setProperty("--tile-color", btn.dataset.color || "");
@@ -65,6 +76,10 @@ const inspectorScript = `(() => {
   });
 
   for (const btn of themeBtns) {
+    if (btn.dataset.theme === "light") {
+      btn.addEventListener("pointerenter", warmStageArtwork, { once: true });
+      btn.addEventListener("focus", warmStageArtwork, { once: true });
+    }
     btn.addEventListener("click", () => {
       const light = btn.dataset.theme === "light";
       for (const other of themeBtns) other.setAttribute("aria-pressed", String(other === btn));
