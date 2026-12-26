@@ -19,6 +19,19 @@ const releasesScript = `(() => {
   };
   const safeHref = (url) => typeof url === "string" && url.startsWith("https://") ? url : "";
 
+  let fmt;
+  const formatter = () => fmt ??= new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  let observer;
+  if (window.PerformanceObserver?.supportedEntryTypes?.includes("paint")) {
+    observer = new PerformanceObserver(list => {
+      if (list.getEntriesByName("first-contentful-paint").length) {
+        observer.disconnect();
+        formatter();
+      }
+    });
+    observer.observe({ type: "paint", buffered: true });
+  }
+
   fetch("https://api.github.com/repos/wrestle-R/widgets/releases")
     .then(response => {
       if (!response.ok) throw new Error("Release history unavailable");
@@ -33,7 +46,7 @@ const releasesScript = `(() => {
         container.replaceChildren(p);
         return;
       }
-      const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+      formatter();
       const ul = document.createElement("ul");
       for (const release of published) {
         const li = document.createElement("li");
@@ -72,7 +85,8 @@ const releasesScript = `(() => {
       }
       container.replaceChildren(ul);
     })
-    .catch(showError);
+    .catch(showError)
+    .finally(() => observer?.disconnect());
 })();`;
 
 export default function ReleasesPage() {
