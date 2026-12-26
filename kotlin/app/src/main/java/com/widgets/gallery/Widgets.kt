@@ -328,15 +328,7 @@ internal object UnlockRefresh {
                 val views = if (Build.VERSION.SDK_INT >= 31 && sizes.isNotEmpty()) {
                     RemoteViews(sizes.associateWith(::render))
                 } else {
-                    val portrait = SizeF(
-                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 64).coerceAtLeast(32).toFloat(),
-                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 64).coerceAtLeast(32).toFloat(),
-                    )
-                    val landscape = SizeF(
-                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 64).coerceAtLeast(32).toFloat(),
-                        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64).coerceAtLeast(32).toFloat(),
-                    )
-                    RemoteViews(render(landscape), render(portrait))
+                    orientationViews(options, ::render)
                 }
                 manager.updateAppWidget(id, views)
                 if (pour == null) frames[id] = frame else frames.remove(id)
@@ -417,6 +409,19 @@ class WidgetsApp : Application() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED)
         else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(receiver, filter)
     }
+}
+
+internal fun orientationViews(options: Bundle, render: (SizeF) -> RemoteViews): RemoteViews {
+    val portrait = SizeF(
+        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 64).coerceAtLeast(32).toFloat(),
+        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 64).coerceAtLeast(32).toFloat(),
+    )
+    val landscape = SizeF(
+        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 64).coerceAtLeast(32).toFloat(),
+        options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64).coerceAtLeast(32).toFloat(),
+    )
+    if (portrait == landscape) return render(portrait)
+    return RemoteViews(render(landscape), render(portrait))
 }
 
 internal fun previewWidget(
