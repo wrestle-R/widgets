@@ -27,6 +27,8 @@ internal object UnlockArt {
         return bitmap
     }
 
+    private val mediumTypeface: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+
     private val lightAccents = mapOf(
         "classic" to 0xff713b11.toInt(),
         "orbit" to 0xff224f8f.toInt(),
@@ -434,6 +436,7 @@ internal object UnlockArt {
             val floor = bottom - labelSize - 3f
             val chartHeight = (floor - top).coerceAtLeast(0f)
             val today = java.time.LocalDate.now()
+            val locale = java.util.Locale.getDefault()
             reading.buckets.forEachIndexed { i, count ->
                 val x = left + i * slot
                 val color = if (i == reading.buckets.lastIndex) ink else tint(accent, 150)
@@ -446,7 +449,7 @@ internal object UnlockArt {
                     }
                 }
                 val day = today.minusDays((reading.buckets.lastIndex - i).toLong())
-                lineText(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault()),
+                lineText(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, locale),
                     x + slot * .34f, bottom, labelSize, slot, color, center = true)
             }
         }
@@ -477,7 +480,7 @@ internal object UnlockArt {
         }
 
         private fun number(x: Float, y: Float, size: Float, maxWidth: Float, center: Boolean = false, mono: Boolean = false) {
-            paint.typeface = if (mono) Typeface.MONOSPACE else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            paint.typeface = if (mono) Typeface.MONOSPACE else mediumTypeface
             paint.color = ink
             paint.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT
             paint.textSize = size

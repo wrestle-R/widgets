@@ -20,7 +20,15 @@ internal class HistoryChart(
     private val selection: Int,
     private val goal: Int? = null,
 ) : View(context) {
+    private companion object {
+        val shortDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
+    }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val interTypeface by lazy { resources.getFont(R.font.inter) }
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var dashPixel = -1f
+    private var dashEffect: android.graphics.DashPathEffect? = null
     private var values = emptyList<Int?>()
     private var dates = emptyList<LocalDate>()
     private var selected = 0
@@ -46,7 +54,7 @@ internal class HistoryChart(
         if (values.isEmpty() || right <= left) return
         val slot = (right - left) / values.size
         val bar = minOf(slot * .55f, 22 * pixel)
-        paint.typeface = resources.getFont(R.font.inter)
+        paint.typeface = interTypeface
         paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
         paint.strokeWidth = pixel
         val metrics = paint.fontMetrics
@@ -66,7 +74,11 @@ internal class HistoryChart(
         if (goal != null) {
             val y = floor - chartHeight * goal / peak
             paint.color = ink
-            paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(5 * pixel, 4 * pixel), 0f)
+            if (dashPixel != pixel || dashEffect == null) {
+                dashPixel = pixel
+                dashEffect = android.graphics.DashPathEffect(floatArrayOf(5 * pixel, 4 * pixel), 0f)
+            }
+            paint.pathEffect = dashEffect
             canvas.drawLine(left, y, right, y, paint)
             paint.pathEffect = null
         }
@@ -92,7 +104,7 @@ internal class HistoryChart(
             val date = dates.getOrNull(index) ?: return@forEachIndexed
             if (values.size <= 7 || index == 0 || index == values.lastIndex || index == values.size / 2) {
                 val label = if (values.size <= 7) date.dayOfWeek.getDisplayName(if (slot < paint.measureText("Wed") + 4 * pixel) TextStyle.NARROW else TextStyle.SHORT, Locale.getDefault())
-                    else date.format(DateTimeFormatter.ofPattern("d MMM"))
+                    else date.format(shortDateFormat)
                 paint.color = if (index == selected) ink else muted
                 paint.textAlign = when {
                     values.size <= 7 -> Paint.Align.CENTER
@@ -117,7 +129,7 @@ internal class HistoryChart(
             true
         }
         MotionEvent.ACTION_MOVE -> {
-            if (!scrubbing && abs(event.x - downX) > ViewConfiguration.get(context).scaledTouchSlop && abs(event.x - downX) > abs(event.y - downY)) {
+            if (!scrubbing && abs(event.x - downX) > touchSlop && abs(event.x - downX) > abs(event.y - downY)) {
                 scrubbing = true
                 parent?.requestDisallowInterceptTouchEvent(true)
             }

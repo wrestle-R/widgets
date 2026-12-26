@@ -89,6 +89,15 @@ class FeedCounter : AccessibilityService() {
     companion object {
         @Volatile internal var connected = false
             private set
+
+        private val upvotesRegex = Regex(", [0-9,]+ upvotes")
+        private val redditPostTitleIds = setOf("post_title", "post_title_text")
+        private val reelsPagerIds = setOf("clips_viewer_view_pager")
+        private val shortsPagerIds = setOf("reel_recycler", "shorts_recycler")
+        private val reelsTitleIds = setOf("clips_video_description")
+        private val shortsTitleIds = setOf(
+            "shorts_video_title", "reel_video_title", "shorts_title", "reel_title", "shorts_video_description"
+        )
     }
 
     private var source: FeedSource? = null
@@ -148,7 +157,7 @@ class FeedCounter : AccessibilityService() {
                 val text = when {
                     current == FeedSource.X && !useCards && id == "tweet_text" -> label(node)
                     current == FeedSource.X && id == "timeline_post" -> xPostKey(node)
-                    current == FeedSource.Reddit && !useCards && id in setOf("post_title", "post_title_text") -> label(node)
+                    current == FeedSource.Reddit && !useCards && id in redditPostTitleIds -> label(node)
                     current == FeedSource.Reddit && id == "post_unit" -> redditPostKey(node)
                     else -> null
                 } ?: return@count false
@@ -161,9 +170,8 @@ class FeedCounter : AccessibilityService() {
         }
 
         val reels = current == FeedSource.Reels
-        val pagerIds = if (reels) setOf("clips_viewer_view_pager") else setOf("reel_recycler", "shorts_recycler")
-        val titleIds = if (reels) setOf("clips_video_description")
-            else setOf("shorts_video_title", "reel_video_title", "shorts_title", "reel_title", "shorts_video_description")
+        val pagerIds = if (reels) reelsPagerIds else shortsPagerIds
+        val titleIds = if (reels) reelsTitleIds else shortsTitleIds
         val onFeed = nodes.any {
             val id = resource(it)
             id in pagerIds || id in titleIds ||
@@ -207,7 +215,7 @@ class FeedCounter : AccessibilityService() {
             .firstNotNullOfOrNull { label(it)?.takeIf { text -> text.startsWith("From ") } }
             ?: return null
         val content = summary.substringAfter(", Posted ", "").substringAfter(", ", "")
-            .substringBeforeLast(Regex(", [0-9,]+ upvotes").find(summary)?.value.orEmpty())
+            .substringBeforeLast(upvotesRegex.find(summary)?.value.orEmpty())
         return content.takeIf(String::isNotBlank)?.let { "${summary.substringBefore(", Posted ")}/$it" }
     }
 

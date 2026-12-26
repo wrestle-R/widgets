@@ -12,6 +12,16 @@ internal class WaterArt(
     private val id: String, private val water: Water, private val style: Appearance,
     private val pour: Pour? = null,
 ) {
+    private companion object {
+        val heavyTypeface: Typeface = Typeface.create(Typeface.DEFAULT, 950, false)
+        val halftoneMatrix: FloatArray = intArrayOf(
+            0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
+        ).let { raw -> FloatArray(raw.size) { raw[it] / 16f } }
+        val fishGrid = listOf(
+            "        rr  ", "r     rrrro ", "rr  rrooooor", " rrrooooobor",
+            " rroooooooww", "rr  oowwwww ", "r     rr    "
+        )
+    }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
     private val b = min(w, h)
     private val pixel = id == "ocean"
@@ -99,27 +109,30 @@ internal class WaterArt(
         }
         fun digits(color: Int) {
             val label = if (pixel) String.format(Locale.US, "%.2f", amount / 1000.0) else "${(fraction * 100).roundToInt()}%"
+            val display = if (pixel) "$label L" else label
             val size = min(.26f * b, w * 1.04f / label.length)
             p.textSize = size
-            p.typeface = Typeface.create(Typeface.DEFAULT, 950, false)
+            p.typeface = heavyTypeface
             p.textAlign = Paint.Align.LEFT
             p.color = color
-            val digitsWidth = label.sumOf { p.measureText(it.toString()).toDouble() }.toFloat()
+            var digitsWidth = 0f
+            for (idx in label.indices) digitsWidth += p.measureText(label, idx, idx + 1)
             p.textSize = size * .38f
             val totalWidth = digitsWidth + if (pixel) p.measureText(" L") else 0f
             val center = if (pixel && detailed) .42f else .5f
             var x = (w * center - totalWidth / 2).coerceAtLeast(.025f * w)
-            for (char in label + if (pixel) " L" else "") {
+            for (idx in display.indices) {
+                val char = display[idx]
                 val small = char == 'L' || char == ' '
                 p.textSize = if (small) size * .38f else size
-                val dx = p.measureText(char.toString())
-                val y = surface((x + dx*.5f) / w).coerceIn(.31f*h, .885f*h)
+                val dx = p.measureText(display, idx, idx + 1)
+                val y = surface((x + dx * .5f) / w).coerceIn(.31f * h, .885f * h)
                 c.save()
-                c.rotate(energy * 19 * sin(x / w * 8 - phase), x + dx*.5f, y)
+                c.rotate(energy * 19 * sin(x / w * 8 - phase), x + dx * .5f, y)
                 if (color == underwater) {
                     p.setShadowLayer(b * .012f, 0f, 0f, 0xff061b57.toInt())
                 }
-                c.drawText(char.toString(), x, y + size * .35f, p)
+                c.drawText(display, idx, idx + 1, x, y + size * .35f, p)
                 c.restore()
                 p.clearShadowLayer()
                 x += dx
@@ -133,20 +146,36 @@ internal class WaterArt(
         val top = h * base
         val depth = max(.15f*h, h - top)
         if (pixel) {
-            p.isAntiAlias = false
             // Ordered halftone, offset in horizontal bands as the crest rolls.
-            val matrix = intArrayOf(0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5)
-            for (j in max(0, ((top - .115f*h) / step).toInt())..ceil(h / step).toInt()) {
+            val startJ = max(0, ((top - .115f * h) / step).toInt())
+            val endJ = ceil(h / step).toInt()
+            val endI = ceil(w / step).toInt()
+            val cols = endI + 1
+            val rows = (endJ - startJ + 1).coerceAtLeast(1)
+            val pixels = IntArray(cols * rows)
+            val waveShift = phase * energy
+            var offset = 0
+            for (j in startJ..endJ) {
                 val y = j * step
                 val band = (y - top) / depth * 3.5f
-                for (i in 0..ceil(w / step).toInt()) {
-                    val v = band + .52f * sin(i*.09f + j*.07f + phase * energy) + .33f * sin(j*.27f - i*.16f)
-                    val index = (v + matrix[(i%4) + 4*(j%4)] / 16f).toInt().coerceIn(0,3)
-                    p.color = palette[index]
-                    c.drawRect(i*step, y, (i+1)*step, y+step, p)
+                val jRow = (j and 3) shl 2
+                val jSin1 = j * .07f + waveShift
+                val jSin2 = j * .27f
+                for (i in 0..endI) {
+                    val v = band + .52f * sin(i * .09f + jSin1) + .33f * sin(jSin2 - i * .16f)
+                    val index = (v + halftoneMatrix[(i and 3) + jRow]).toInt().coerceIn(0, 3)
+                    pixels[offset++] = palette[index]
                 }
             }
-            p.isAntiAlias = true
+            val grid = Bitmap.createBitmap(pixels, cols, rows, Bitmap.Config.ARGB_8888)
+            val prevFilter = p.isFilterBitmap
+            val prevAa = p.isAntiAlias
+            p.isFilterBitmap = false
+            p.isAntiAlias = false
+            c.drawBitmap(grid, null, RectF(0f, startJ * step, cols * step, (endJ + 1) * step), p)
+            p.isFilterBitmap = prevFilter
+            p.isAntiAlias = prevAa
+            grid.recycle()
         } else {
             p.shader = LinearGradient(0f, top, 0f, h, sea, palette.last(), Shader.TileMode.CLAMP)
             c.drawRect(0f, 0f, w, h, p)
@@ -200,22 +229,22 @@ internal class WaterArt(
     }
 
     private fun fish(f: Float) {
-        val grid = listOf("        rr  ", "r     rrrro ", "rr  rrooooor", " rrrooooobor",
-            " rroooooooww", "rr  oowwwww ", "r     rr    ")
         val s = b*.017f
         c.save()
         c.translate(w*(f*1.2f-.1f), h*(.68f - .51f*sin(f*PI).toFloat()))
         c.rotate(-65f*cos(f*PI).toFloat())
-        grid.forEachIndexed { y,row -> row.forEachIndexed { x,ch ->
-            p.color = when(ch) {
-                'r' -> 0xffd2311b.toInt()
-                'o' -> 0xffff6727.toInt()
-                'w' -> Color.WHITE
-                'b' -> Color.BLACK
-                else -> Color.TRANSPARENT
+        fishGrid.forEachIndexed { y, row ->
+            row.forEachIndexed { x, ch ->
+                p.color = when (ch) {
+                    'r' -> 0xffd2311b.toInt()
+                    'o' -> 0xffff6727.toInt()
+                    'w' -> Color.WHITE
+                    'b' -> Color.BLACK
+                    else -> return@forEachIndexed
+                }
+                c.drawRect((x - 6) * s, (y - 3) * s, (x - 5) * s, (y - 2) * s, p)
             }
-            c.drawRect((x-6)*s,(y-3)*s,(x-5)*s,(y-2)*s,p)
-        } }
+        }
         c.restore()
     }
 

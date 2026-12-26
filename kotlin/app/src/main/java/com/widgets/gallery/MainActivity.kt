@@ -555,7 +555,8 @@ class MainActivity : Activity() {
                     updateFeatureStatus?.invoke()
                     if (screen == Screen.Preview || screen == Screen.WidgetSettings) updateEditorReading?.invoke()
                     else if ((changed || wasLoading) && !hasUnsavedAppearance() && discardPrompt?.isShowing != true &&
-                        screen != Screen.FeatureSettings && screen != Screen.Settings) render(preserveScroll = true)
+                        screen != Screen.FeatureSettings && screen != Screen.Settings &&
+                        !(screen == Screen.Home && gallery)) render(preserveScroll = true)
                 }, {
                     readingError = true
                     updateFeatureStatus?.invoke()
@@ -669,7 +670,11 @@ class MainActivity : Activity() {
     private fun readingValue(data: Reading): String? = data.water?.let { "${NumberFormat.getIntegerInstance().format(it.ml)} ml" }
         ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.let(NumberFormat.getIntegerInstance()::format)
 
-    private val logDateFormat get() = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    private val logDateFormat: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    private val homeDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM")
+    private val rowSleepDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
+    private data class GalleryBitmapKey(val feature: WidgetKind, val designId: String, val width: Int, val light: Boolean)
+    private val galleryBitmaps = HashMap<GalleryBitmapKey, android.graphics.Bitmap>()
 
     private fun logLabel() = if (kind == WidgetKind.Feed) "Reels log" else "Log"
 
@@ -1017,7 +1022,7 @@ class MainActivity : Activity() {
                 data.away?.minutes == 0 -> "No breaks yet"
                 value == null -> emptyReadingLabel(feature)
                 data.water != null -> data.water.status
-                data.sleep != null -> "Night ending ${wakeDate(data.sleep).format(DateTimeFormatter.ofPattern("d MMM"))}"
+                data.sleep != null -> "Night ending ${wakeDate(data.sleep).format(rowSleepDateFormat)}"
                 else -> data.label
             }
             val row = listRow(feature.title, if (large && value == null) null else detail, value,
@@ -1047,7 +1052,7 @@ class MainActivity : Activity() {
         }.orEmpty()
         val order = (saved + listOf(WidgetKind.Unlocks, WidgetKind.Sleep, WidgetKind.Away, WidgetKind.Feed, WidgetKind.Water)).distinct()
         if (!gallery) {
-            body.place(text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), 14, muted), top = 16)
+            body.place(text(LocalDate.now().format(homeDateFormat), 14, muted), top = 16)
             if (readingError) body.place(actionRow("Couldn't refresh readings", "Try again") { retryReadings() })
             dashboardRows(order)
         } else body.place(text("Choose a design to customize. Sample readings shown.", 14, muted), top = 14)
@@ -1058,14 +1063,19 @@ class MainActivity : Activity() {
                     if (count > 0) { kind = feature; navigate(Screen.Widgets) } else showDashboard(feature)
                 }, top = 10)
                 val strip = LinearLayout(this@MainActivity)
+                val sampleReading = sample(feature)
+                val light = feature == WidgetKind.Water || !dark
+                val width = if (feature == WidgetKind.Away) 248 else 138
                 feature.designs(this@MainActivity).forEach { design ->
-                    val style = Appearance(light = feature == WidgetKind.Water || !dark, design = design.id)
-                    val wide = feature == WidgetKind.Away
-                    val width = if (wide) 248 else 138
+                    val style = Appearance(light = light, design = design.id)
+                    val cacheKey = GalleryBitmapKey(feature, design.id, width, light)
+                    val previewBitmap = galleryBitmaps.getOrPut(cacheKey) {
+                        UnlockArt.bitmap(SizeF(width.toFloat(), 138f), design, sampleReading, style)
+                    }
                     val tile = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                         place(ImageView(context).apply {
-                            setImageBitmap(UnlockArt.bitmap(SizeF(width.toFloat(), 138f), design, sample(feature), style))
+                            setImageBitmap(previewBitmap)
                         }, height = 138)
                         place(text(design.title, 14), top = 6)
                         buttonSemantics(this, "Customize ${design.title}")
@@ -1086,6 +1096,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         readingGeneration++
+        galleryBitmaps.clear()
         discardPrompt?.dismiss()
         updates.close()
         super.onDestroy()
