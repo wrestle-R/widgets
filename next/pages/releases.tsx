@@ -19,14 +19,28 @@ const releasesScript = `(() => {
   };
   const safeHref = (url) => typeof url === "string" && url.startsWith("https://") ? url : "";
 
-  let fmt;
-  const formatter = () => fmt ??= new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  // Cold Intl setup can block the first click while GitHub is responding.
+  const makeFormatter = () => {
+    const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+    return dates => dates.map(d => Number.isNaN(d) ? "" : fmt.format(d));
+  };
+  let worker;
   let observer;
   if (window.PerformanceObserver?.supportedEntryTypes?.includes("paint")) {
     observer = new PerformanceObserver(list => {
       if (list.getEntriesByName("first-contentful-paint").length) {
         observer.disconnect();
-        formatter();
+        const source = "const format = (" + makeFormatter + ")(); onmessage = e => postMessage(format(e.data));";
+        let url;
+        try {
+          url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+          worker = new Worker(url);
+          worker.onerror = () => { worker.terminate(); worker = null; };
+        } catch {
+          // Browsers can block blob workers. Format locally when the list arrives.
+        } finally {
+          if (url) URL.revokeObjectURL(url);
+        }
       }
     });
     observer.observe({ type: "paint", buffered: true });
@@ -37,7 +51,7 @@ const releasesScript = `(() => {
       if (!response.ok) throw new Error("Release history unavailable");
       return response.json();
     })
-    .then(releases => {
+    .then(async releases => {
       if (!Array.isArray(releases)) { showError(); return; }
       const published = releases.filter(r => r && !r.draft && !r.prerelease);
       if (published.length === 0) {
@@ -46,17 +60,25 @@ const releasesScript = `(() => {
         container.replaceChildren(p);
         return;
       }
-      formatter();
+      const timestamps = published.map(r => new Date(r.published_at).getTime());
+      const formatted = worker && await new Promise(resolve => {
+        // Keep the list usable even if the worker stalls or fails to start.
+        const timer = setTimeout(() => resolve(null), 250);
+        const finish = dates => { clearTimeout(timer); resolve(dates); };
+        worker.onmessage = e => finish(e.data);
+        worker.onerror = worker.onmessageerror = () => finish(null);
+        try { worker.postMessage(timestamps); } catch { finish(null); }
+      });
+      const dates = formatted || makeFormatter()(timestamps);
       const ul = document.createElement("ul");
-      for (const release of published) {
+      for (const [index, release] of published.entries()) {
         const li = document.createElement("li");
         const info = document.createElement("div");
         const h3 = document.createElement("h3");
         h3.textContent = String(release.tag_name || "");
         const time = document.createElement("time");
         time.dateTime = String(release.published_at || "");
-        const parsed = new Date(release.published_at);
-        time.textContent = Number.isNaN(parsed.getTime()) ? "" : fmt.format(parsed);
+        time.textContent = dates[index];
         info.append(h3, time);
 
         const actions = document.createElement("div");
@@ -86,7 +108,7 @@ const releasesScript = `(() => {
       container.replaceChildren(ul);
     })
     .catch(showError)
-    .finally(() => observer?.disconnect());
+    .finally(() => { observer?.disconnect(); worker?.terminate(); });
 })();`;
 
 export default function ReleasesPage() {
