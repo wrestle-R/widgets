@@ -242,12 +242,20 @@ internal class WaterArt(
             startJ, endJ, endI, palette[0], palette[1], palette[2], palette[3],
         )
         synchronized(halftoneCacheLock) {
-            var grid = if (key == cachedHalftoneKey) cachedHalftone else null
-            if (grid == null) {
-                grid = createHalftoneBitmap(startJ, endJ, endI, step, top, depth, waveShift, palette)
+            if (key == cachedHalftoneKey) {
+                drawHalftoneBitmap(requireNotNull(cachedHalftone), startJ, endJ, endI, step, recycle = false)
+                return
+            }
+        }
+        val created = createHalftoneBitmap(startJ, endJ, endI, step, top, depth, waveShift, palette)
+        synchronized(halftoneCacheLock) {
+            val grid = if (key == cachedHalftoneKey) {
+                created.recycle()
+                requireNotNull(cachedHalftone)
+            } else {
                 cachedHalftone?.recycle()
                 cachedHalftoneKey = key
-                cachedHalftone = grid
+                created.also { cachedHalftone = it }
             }
             drawHalftoneBitmap(grid, startJ, endJ, endI, step, recycle = false)
         }
