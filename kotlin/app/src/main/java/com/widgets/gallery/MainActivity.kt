@@ -669,9 +669,10 @@ class MainActivity : Activity() {
         footer.place(button("Add widget", primary = true) { startNewWidget() })
     }
 
-    private fun readingValue(data: Reading): String? = data.water?.let { "${NumberFormat.getIntegerInstance().format(it.ml)} ml" }
-        ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.let(NumberFormat.getIntegerInstance()::format)
+    private fun readingValue(data: Reading): String? = data.water?.let { "${logNumberFormat.format(it.ml)} ml" }
+        ?: data.away?.visibleDuration ?: data.sleep?.duration ?: data.count?.let(logNumberFormat::format)
 
+    private val logNumberFormat by lazy(LazyThreadSafetyMode.NONE) { NumberFormat.getIntegerInstance() }
     private val logDateFormat: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
     private val homeDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM")
     private val rowSleepDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
@@ -716,7 +717,7 @@ class MainActivity : Activity() {
     private fun formatLogValue(value: Int?) = when {
         value == null -> "No data"
         kind == WidgetKind.Sleep || kind == WidgetKind.Away -> "${value / 60}h ${value % 60}m"
-        else -> NumberFormat.getIntegerInstance().format(value)
+        else -> logNumberFormat.format(value)
     }
 
     private fun logRow(day: LogDay) = with(ui) {
