@@ -118,7 +118,11 @@ internal class HistoryChart(
     }
 
     private fun selectAt(x: Float) {
-        if (right > left && values.isNotEmpty()) onDaySelected?.invoke(((x - left) / (right - left) * values.size).toInt().coerceIn(values.indices))
+        val start = left
+        val span = right - start
+        if (span <= 0 || values.isEmpty()) return
+        val index = ((x - start) / span * values.size).toInt().coerceIn(values.indices)
+        if (index != selected) onDaySelected?.invoke(index)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = when (event.actionMasked) {
