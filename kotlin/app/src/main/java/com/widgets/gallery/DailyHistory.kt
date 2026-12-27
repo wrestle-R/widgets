@@ -27,14 +27,24 @@ internal object DailyHistory {
         else runCatching { LocalDate.parse(key.removePrefix("unlocks.")) to value }.getOrNull()
     }.toMap()
 
-    fun read(context: Context, today: LocalDate, days: Int): List<HistoryDay> {
-        val saved = prefs(context).all
-        val reels = FeedReadings.reelHistory(context, today)
-        return historyDates(today, days).map { date ->
-            val sleep = decodeSleepPeriods(saved["periods.$date"] as? String)
-            HistoryDay(date, sleep?.minutes ?: saved["sleep.$date"] as? Int, reels[date], saved["unlocks.$date"] as? Int, sleep, saved["away.$date"] as? Int)
+    fun read(context: Context, today: LocalDate, days: Int) =
+        read(prefs(context).all, FeedReadings.reelHistory(context), today, days)
+
+    fun read(saved: Map<String, *>, reels: ReelHistory, today: LocalDate, days: Int): List<HistoryDay> =
+        List(days) { index ->
+            val age = days - 1 - index
+            val date = today.minusDays(age.toLong())
+            val key = date.toString()
+            val sleep = decodeSleepPeriods(saved["periods.$key"] as? String)
+            HistoryDay(
+                date,
+                sleep?.minutes ?: saved["sleep.$key"] as? Int,
+                if (age < HISTORY_DAYS) reels.countOn(key, isToday = age == 0) else null,
+                saved["unlocks.$key"] as? Int,
+                sleep,
+                saved["away.$key"] as? Int,
+            )
         }
-    }
 
     fun savedSleep(context: Context, date: LocalDate) =
         decodeSleepPeriods(prefs(context).getString("periods.$date", null))

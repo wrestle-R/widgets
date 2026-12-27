@@ -46,25 +46,19 @@ internal object FeedReadings {
         if (ids.isNotEmpty()) UnlockRefresh.enqueue(context, ids)
     }
 
-    fun reelHistory(context: Context, today: LocalDate): Map<LocalDate, Int> =
-        recordedReels(prefs(context).all, today, FeedCounter.connected)
+    fun reelHistory(context: Context) = ReelHistory(prefs(context).all, FeedCounter.connected)
 
     fun read(context: Context): Reading {
         return readFeedDay(prefs(context).all, LocalDate.now(), FeedCounter.connected)
     }
 }
 
-internal fun recordedReels(saved: Map<String, *>, today: LocalDate, tracking: Boolean): Map<LocalDate, Int> =
-    buildMap {
-        for (date in historyDates(today, HISTORY_DAYS)) {
-            val count = if (saved["day"] == date.toString()) {
-                saved[FeedSource.Reels.name] as? Int ?: if (date == today && tracking) 0 else null
-            } else {
-                saved["reels.$date"] as? Int ?: if (date == today && tracking) 0 else null
-            }
-            if (count != null) put(date, count)
-        }
+internal class ReelHistory(private val saved: Map<String, *>, private val tracking: Boolean) {
+    fun countOn(day: String, isToday: Boolean): Int? {
+        val key = if (saved["day"] == day) FeedSource.Reels.name else "reels.$day"
+        return saved[key] as? Int ?: if (isToday && tracking) 0 else null
     }
+}
 
 // Read the date and counters from one snapshot, including during a midnight rollover.
 internal fun readFeedDay(saved: Map<String, *>, date: LocalDate, tracking: Boolean): Reading {

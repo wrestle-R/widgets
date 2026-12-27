@@ -65,15 +65,18 @@ private fun sleepDuration(millis: Long): String = Duration.ofMillis(millis).toMi
 internal fun encodeSleepPeriods(estimate: SleepEstimate): String =
     estimate.periods.joinToString(",") { "${it.bedtime}:${it.wakeTime}" }
 
-internal fun decodeSleepPeriods(saved: String?): SleepEstimate? = runCatching {
-    val periods = requireNotNull(saved).split(",").map { part ->
-        val times = part.split(":")
-        require(times.size == 2)
-        SleepPeriod(times[0].toLong(), times[1].toLong()).also { require(it.wakeTime > it.bedtime) }
-    }
-    require(periods.zipWithNext().all { (first, second) -> first.wakeTime <= second.bedtime })
-    SleepEstimate(periods)
-}.getOrNull()
+internal fun decodeSleepPeriods(saved: String?): SleepEstimate? {
+    if (saved == null) return null
+    return runCatching {
+        val periods = saved.split(",").map { part ->
+            val times = part.split(":")
+            require(times.size == 2)
+            SleepPeriod(times[0].toLong(), times[1].toLong()).also { require(it.wakeTime > it.bedtime) }
+        }
+        require(periods.zipWithNext().all { (first, second) -> first.wakeTime <= second.bedtime })
+        SleepEstimate(periods)
+    }.getOrNull()
+}
 
 internal enum class SleepSignal { ScreenOn, ScreenOff, Locked, Unlocked, Interaction, Restart }
 internal data class SleepEvent(val time: Long, val signal: SleepSignal)
