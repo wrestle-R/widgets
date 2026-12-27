@@ -82,9 +82,16 @@ for (const file of htmlFiles) {
     assert(!html.includes("--hero-dark:"), `${rel}: unexpected homepage hero CSS vars on non-home route`);
   }
 
+  const is404 = rel === "404.html" || rel === path.join("404", "index.html");
+  const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join("");
+  if (isHome || isReleases || is404) {
+    assert(css.includes(".gallery") === isHome, `${rel}: wrong gallery styles`);
+    assert(css.includes(".release-history") === isReleases, `${rel}: wrong release styles`);
+    assert(css.includes(".not-found") === is404, `${rel}: wrong 404 styles`);
+    if (isHome) assert(css.includes(".section-title p"), `${rel}: missing section title styles`);
+    else assert(!/\.(hero|gallery|widget-choice|unlock-tile|suggest)\b/.test(css), `${rel}: unexpected home styles`);
+  }
   if (isReleases) {
-    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join("");
-    assert(!/\.(hero|gallery|widget-choice|unlock-tile|suggest)\b/.test(css), `${rel}: unexpected home styles`);
     for (const selector of [".release-header>p", ".release-history", ".actions", ".button", ".secondary"]) {
       assert(css.includes(selector), `${rel}: missing release styles for ${selector}`);
     }

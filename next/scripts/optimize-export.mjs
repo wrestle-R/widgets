@@ -28,7 +28,7 @@ function resolveOutAsset(href) {
   return fs.existsSync(fp) && fs.statSync(fp).isFile() ? fp : null;
 }
 
-// Only remove selectors rooted in a known home component. Keep unknown rules
+// Only remove selectors rooted in a known page component. Keep unknown rules
 // and the shared parts of lists such as ".button,.tile" in reduced motion.
 const homeClasses = new Set([
   "hero", "hero-inner", "hero-copy", "platform", "lead", "android-version",
@@ -39,18 +39,24 @@ const homeClasses = new Set([
   "terminal-title", "orbit-ring", "signal-bars", "suggest", "suggest-art",
 ]);
 
-function withoutHomeStyles(css) {
+const releaseClasses = new Set(["release-page", "release-header", "release-history"]);
+
+function pageStyles(css, page) {
   const root = postcss.parse(css);
   root.walkRules(rule => {
     const selectors = rule.selectors.filter(selector => {
       const target = selector.replace(/^:root\[data-site-theme=light\]\s+/, "");
-      return target !== ":is(.platform,.lead)" && !homeClasses.has(target.match(/^\.([\w-]+)/)?.[1]);
+      const name = target.match(/^\.([\w-]+)/)?.[1];
+      if (target === ":is(.platform,.lead)" || homeClasses.has(name)) return page === "home";
+      if (releaseClasses.has(name)) return page === "releases";
+      if (name === "not-found") return page === "404";
+      return true;
     });
     if (!selectors.length) rule.remove();
     else if (selectors.length !== rule.selectors.length) rule.selectors = selectors;
   });
   root.walkAtRules("keyframes", rule => {
-    if (rule.params === "enter") rule.remove();
+    if (page !== "home" && rule.params === "enter") rule.remove();
   });
   root.walkAtRules("media", rule => {
     if (!rule.nodes.length) rule.remove();
@@ -66,12 +72,19 @@ function readCss(href) {
   return cssCache.get(fp);
 }
 
+const pages = new Map([
+  ["index.html", "home"],
+  [path.join("releases", "index.html"), "releases"],
+  ["404.html", "404"],
+  [path.join("404", "index.html"), "404"],
+]);
+
 const htmlFiles = listHtmlFiles(outDir);
 if (htmlFiles.length === 0) throw new Error(`No HTML files found in ${outDir}`);
 
 for (const file of htmlFiles) {
   const rel = path.relative(outDir, file);
-  const isReleases = rel === path.join("releases", "index.html");
+  const page = pages.get(rel);
   let html = fs.readFileSync(file, "utf8");
   let stylesheetCount = 0;
 
@@ -83,7 +96,7 @@ for (const file of htmlFiles) {
     if (relAttr === "stylesheet" && href.includes("/_next/static/css/")) {
       stylesheetCount += 1;
       const css = readCss(href);
-      return `<style>${isReleases ? withoutHomeStyles(css) : css}</style>`;
+      return `<style>${page ? pageStyles(css, page) : css}</style>`;
     }
     return tag;
   });
