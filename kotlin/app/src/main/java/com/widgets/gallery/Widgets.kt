@@ -306,12 +306,19 @@ internal object UnlockRefresh {
                 WidgetKind.Away -> history?.away
                 WidgetKind.Feed, WidgetKind.Water -> null
             } ?: kind.read(context)
+            var frameReading = reading
             for (id in updates) {
                 val appearance = WidgetAppearance.read(context, id)
                 val options = manager.getAppWidgetOptions(id)
                 @Suppress("DEPRECATION")
-                val frame = Frame(reading, appearance, options.keySet().associateWith { options.get(it) }, reading.sleep?.interval)
-                if (pour == null && frames[id] == frame) continue
+                val frame = Frame(frameReading, appearance, options.keySet().associateWith { options.get(it) }, reading.sleep?.interval)
+                val previous = frames[id]
+                if (pour == null && previous == frame) {
+                    // Siblings often share the previous snapshot. Reuse it after an exact
+                    // match so their frame checks can skip comparing the whole history.
+                    frameReading = previous.reading
+                    continue
+                }
                 val click = PendingIntent.getActivity(context, id,
                     Intent(context, MainActivity::class.java).setAction(EDIT_WIDGET)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
