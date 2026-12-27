@@ -39,4 +39,56 @@ class ChartDataTest {
         assertFalse(totals.containsKey(LocalDate.parse("2026-11-30")))
     }
 
+    @Test fun dailyTotalsHandleEmptyAndOutOfOrderEventsWithStableDayOrder() {
+        val zone = java.time.ZoneId.of("UTC")
+        assertEquals(emptyMap<LocalDate, Int>(), dailyUnlockTotals(emptySequence(), zone))
+        fun event(time: String, locked: Boolean) = UnlockEvent(java.time.Instant.parse(time).toEpochMilli(), locked)
+        val totals = dailyUnlockTotals(sequenceOf(
+            event("2026-12-02T01:00:00Z", false),
+            event("2026-12-01T10:00:00Z", false),
+            event("2026-12-01T10:05:00Z", true),
+            event("2026-12-02T01:05:00Z", true),
+            event("2026-12-01T10:06:00Z", false),
+            event("2026-12-02T01:06:00Z", false),
+            event("2026-12-03T00:00:00Z", true),
+        ), zone)
+        assertEquals(
+            listOf(
+                LocalDate.parse("2026-12-02") to 2,
+                LocalDate.parse("2026-12-01") to 2,
+                LocalDate.parse("2026-12-03") to 0,
+            ),
+            totals.entries.map { it.key to it.value },
+        )
+    }
+
+    @Test fun dailyTotalsFollowLocalDatesWhenTheClocksChange() {
+        fun checkDays(zone: String, vararg samples: Pair<String, String>) {
+            val events = samples.asSequence().flatMap { (time, _) ->
+                val millis = java.time.Instant.parse(time).toEpochMilli()
+                sequenceOf(UnlockEvent(millis, true), UnlockEvent(millis, false))
+            }
+            val expected = samples.groupingBy { LocalDate.parse(it.second) }.eachCount()
+            assertEquals(zone, expected, dailyUnlockTotals(events, java.time.ZoneId.of(zone)))
+        }
+
+        checkDays("America/New_York",
+            "2026-03-08T05:00:00Z" to "2026-03-08",
+            "2026-03-09T03:59:59Z" to "2026-03-08",
+            "2026-03-09T04:00:00Z" to "2026-03-09",
+            "2026-11-01T04:00:00Z" to "2026-11-01",
+            "2026-11-02T04:59:59Z" to "2026-11-01",
+            "2026-11-02T05:00:00Z" to "2026-11-02",
+        )
+        checkDays("Pacific/Apia",
+            "2011-12-30T09:59:59Z" to "2011-12-29",
+            "2011-12-30T10:00:00Z" to "2011-12-31",
+        )
+        // Newfoundland rolled back at 00:01, briefly returning to the previous date.
+        checkDays("America/St_Johns",
+            "2009-11-01T02:30:00Z" to "2009-11-01",
+            "2009-11-01T02:31:00Z" to "2009-10-31",
+            "2009-11-01T03:30:00Z" to "2009-11-01",
+        )
+    }
 }

@@ -17,15 +17,35 @@ internal fun chartTicks(peak: Int): List<Int> =
 
 internal data class UnlockEvent(val time: Long, val locked: Boolean)
 
+private class DailyUnlockState {
+    val transitions = UnlockTransitions()
+    var count = 0
+}
+
 internal fun dailyUnlockTotals(events: Sequence<UnlockEvent>, zone: java.time.ZoneId): Map<LocalDate, Int> {
-    val totals = mutableMapOf<LocalDate, Int>()
-    val transitions = mutableMapOf<LocalDate, UnlockTransitions>()
+    val states = mutableMapOf<LocalDate, DailyUnlockState>()
+    var cachedFrom = 0L
+    var cachedUntil = 0L
+    var current: DailyUnlockState? = null
     for (event in events) {
-        val day = java.time.Instant.ofEpochMilli(event.time).atZone(zone).toLocalDate()
-        val keyguard = transitions.getOrPut(day) { UnlockTransitions() }
-        totals.putIfAbsent(day, 0)
-        if (event.locked) keyguard.locked()
-        else if (keyguard.unlocked()) totals[day] = totals.getValue(day) + 1
+        val second = Math.floorDiv(event.time, 1000L)
+        val cached = current
+        val state = if (cached != null && second >= cachedFrom && second < cachedUntil) {
+            cached
+        } else {
+            val instant = java.time.Instant.ofEpochSecond(second)
+            val local = instant.atZone(zone)
+            val day = local.toLocalDate()
+            // Either midnight or an offset change can move us to another local date.
+            cachedFrom = second
+            cachedUntil = minOf(
+                day.plusDays(1).atStartOfDay().toEpochSecond(local.offset),
+                zone.rules.nextTransition(instant)?.toEpochSecond() ?: Long.MAX_VALUE,
+            )
+            states.getOrPut(day) { DailyUnlockState() }.also { current = it }
+        }
+        if (event.locked) state.transitions.locked()
+        else if (state.transitions.unlocked()) state.count++
     }
-    return totals
+    return states.mapValues { it.value.count }
 }
