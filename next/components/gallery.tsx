@@ -52,12 +52,19 @@ const inspectorScript = `(() => {
 
   let stageArtwork = null;
   const warmStageArtwork = () => {
-    if (stageArtwork) return;
+    if (stageArtwork || navigator.connection?.saveData) return;
     stageArtwork = new Image();
     stageArtwork.decoding = "async";
     stageArtwork.setAttribute("fetchpriority", "low");
     stageArtwork.src = ${JSON.stringify(withBase("/glass-light"))} + (window.matchMedia("(max-width: 680px)").matches ? "-mobile" : "") + ".avif";
   };
+
+  // Touch users can jump straight to Light without hovering or picking a design.
+  if (window.matchMedia("(hover: none) and (pointer: coarse)").matches) {
+    for (const link of document.querySelectorAll('a[href$="#gallery"]')) {
+      link.addEventListener("click", warmStageArtwork, { once: true });
+    }
+  }
 
   const updateShape = () => {
     const w = Number(widthInput.value);
