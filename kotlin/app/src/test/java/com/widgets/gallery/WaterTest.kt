@@ -14,6 +14,19 @@ class WaterTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private val day = LocalDate.of(2026, 12, 20)
 
+    @Test fun historyAndUndoSkipInvalidEntriesButKeepRecordedZeroDays() {
+        context.getSharedPreferences("water", android.content.Context.MODE_PRIVATE).edit()
+            .putString("day.$day", "100,,broken,250,9999999999999,")
+            .putString("day.${day.minusDays(1)}", "")
+            .apply()
+        assertEquals(350, Drinks.today(context, day).ml)
+        assertEquals(listOf(350, 0, null), Drinks.log(context, day).recent(3).map { it.value })
+        assertEquals(100, Drinks.change(context, true, day)?.after?.ml)
+        assertEquals(100, Drinks.today(context, day).ml)
+        assertEquals(0, Drinks.change(context, true, day)?.after?.ml)
+        assertEquals(listOf(0, 0, null), Drinks.log(context, day).recent(3).map { it.value })
+    }
+
     @Test fun undoRemovesTheActualLastServing() {
         Drinks.change(context, false, day)
         Drinks.configure(context, 1500, 350)

@@ -42,18 +42,37 @@ internal object Drinks {
     val goals = listOf(1000, 1500, 2000, 2500, 3000, 3500, 4000)
     val servings = listOf(100, 150, 200, 250, 300, 350, 500)
     private fun prefs(context: Context) = context.getSharedPreferences("water", Context.MODE_PRIVATE)
-    private fun amounts(value: String?) = value.orEmpty().split(',').mapNotNull { it.toIntOrNull() }
-    fun today(context: Context, date: LocalDate = LocalDate.now()): Water {
+    // Today and the history chart need only totals. Keep individual servings
+    // when editing so Undo can remove the actual last serving.
+    private fun totalMl(entries: String?, servings: MutableList<Int>? = null): Int {
+        if (entries.isNullOrEmpty()) return 0
+        var total = 0
+        var start = 0
+        while (start < entries.length) {
+            val comma = entries.indexOf(',', start)
+            val end = if (comma < 0) entries.length else comma
+            entries.substring(start, end).toIntOrNull()?.let {
+                total += it
+                servings?.add(it)
+            }
+            start = end + 1
+        }
+        return total
+    }
+
+    private fun water(context: Context, date: LocalDate, servings: MutableList<Int>? = null): Water {
         val settings = prefs(context)
-        return Water(amounts(settings.getString("day.$date", null)).sum(),
+        return Water(totalMl(settings.getString("day.$date", null), servings),
             settings.getInt("goal", 2000), settings.getInt("serving", 250))
     }
+
+    fun today(context: Context, date: LocalDate = LocalDate.now()) = water(context, date)
 
     fun log(context: Context, date: LocalDate): ActivityLog {
         val saved = prefs(context).all
         return ActivityLog(historyDates(date, HISTORY_DAYS).map { day ->
             val entries = saved["day.$day"] as? String
-            LogDay(day, entries?.let { amounts(it).sum() } ?: if (day == date) 0 else null)
+            LogDay(day, if (entries != null || day == date) totalMl(entries) else null)
         })
     }
 
@@ -76,14 +95,14 @@ internal object Drinks {
 
     @Synchronized fun change(context: Context, undo: Boolean, date: LocalDate = LocalDate.now(),
                              complete: () -> Unit = {}): Pour? {
-        val before = today(context, date)
+        val list = mutableListOf<Int>()
+        val before = water(context, date, list)
         if (undo && before.ml == 0) {
             complete()
             return null
         }
         val settings = prefs(context)
         val key = "day.$date"
-        val list = amounts(settings.getString(key, null)).toMutableList()
         if (undo) list.removeAt(list.lastIndex) else list.add(before.serving)
         val edit = settings.edit().putString(key, list.joinToString(","))
         trimHistoryKeys(settings.all.keys, date, "day.").forEach(edit::remove)
