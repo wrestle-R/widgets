@@ -7,6 +7,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.TimeZone
 
 class SleepEstimateTest {
     private val day = LocalDate.parse("2026-11-25")
@@ -105,6 +109,33 @@ class SleepEstimateTest {
         assertNull(decodeSleepPeriods("bad history"))
         assertNull(decodeSleepPeriods("10:20,15:30"))
         assertNull(decodeSleepPeriods("20:10"))
+    }
+
+    @Test fun intervalFollowsTimeZoneAndFormatLocaleChanges() {
+        val previousZone = TimeZone.getDefault()
+        val previousFormat = Locale.getDefault(Locale.Category.FORMAT)
+        val period = SleepPeriod(screenOff.time, wake.time)
+        fun expected(): String {
+            val fmt = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
+            return "${fmt.format(Instant.ofEpochMilli(period.bedtime))} – ${fmt.format(Instant.ofEpochMilli(period.wakeTime))}"
+        }
+        try {
+            val cases = listOf(
+                Locale.US to "UTC",
+                Locale.US to "Asia/Kolkata",
+                Locale.FRANCE to "Asia/Kolkata",
+                Locale.FRANCE to "UTC",
+            )
+            for ((locale, zoneId) in cases) {
+                Locale.setDefault(Locale.Category.FORMAT, locale)
+                TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
+                assertEquals(expected(), period.interval)
+                assertEquals(expected(), period.interval)
+            }
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previousFormat)
+            TimeZone.setDefault(previousZone)
+        }
     }
 
     private fun estimate(events: Sequence<SleepEvent>, now: String = "2026-11-25T08:00:00Z") =

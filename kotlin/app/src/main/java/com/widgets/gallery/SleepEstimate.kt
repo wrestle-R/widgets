@@ -5,6 +5,30 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+private class ShortTimeFormatter(
+    val locale: Locale,
+    val zone: ZoneId,
+    val formatter: DateTimeFormatter,
+)
+
+@Volatile private var cachedShortTimeFormatter: ShortTimeFormatter? = null
+
+private fun shortTimeFormatter(): DateTimeFormatter {
+    val locale = Locale.getDefault(Locale.Category.FORMAT)
+    val zone = ZoneId.systemDefault()
+    val cached = cachedShortTimeFormatter
+    if (cached != null && cached.locale == locale && cached.zone == zone) {
+        return cached.formatter
+    }
+    return DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+        .withLocale(locale)
+        .withZone(zone)
+        .also { cachedShortTimeFormatter = ShortTimeFormatter(locale, zone, it) }
+}
 
 internal data class SleepSchedule(
     val bedtime: LocalTime = LocalTime.of(23, 0),
@@ -18,8 +42,7 @@ internal data class SleepPeriod(val bedtime: Long, val wakeTime: Long) {
     val durationMillis: Long get() = wakeTime - bedtime
     val duration: String get() = sleepDuration(durationMillis)
     val interval: String get() {
-        val format = java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT)
-            .withZone(ZoneId.systemDefault())
+        val format = shortTimeFormatter()
         return "${format.format(Instant.ofEpochMilli(bedtime))} – ${format.format(Instant.ofEpochMilli(wakeTime))}"
     }
 }
