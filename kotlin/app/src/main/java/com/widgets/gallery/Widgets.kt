@@ -307,16 +307,16 @@ internal object UnlockRefresh {
                 WidgetKind.Feed, WidgetKind.Water -> null
             } ?: kind.read(context)
             for (id in updates) {
-                val click = PendingIntent.getActivity(context, id,
-                    Intent(context, MainActivity::class.java).setAction(EDIT_WIDGET)
-                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val appearance = WidgetAppearance.read(context, id)
                 val options = manager.getAppWidgetOptions(id)
                 @Suppress("DEPRECATION")
                 val frame = Frame(reading, appearance, options.keySet().associateWith { options.get(it) }, reading.sleep?.interval)
                 if (pour == null && frames[id] == frame) continue
+                val click = PendingIntent.getActivity(context, id,
+                    Intent(context, MainActivity::class.java).setAction(EDIT_WIDGET)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val design = kind.design(context, appearance.design)
                 fun render(size: SizeF) = previewWidget(
                     context, design, reading, appearance, size, pour,

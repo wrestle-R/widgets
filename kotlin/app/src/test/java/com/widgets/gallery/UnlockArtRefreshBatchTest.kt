@@ -8,6 +8,7 @@ import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -39,6 +40,7 @@ class UnlockArtRefreshBatchTest {
             val first = batch.render(size, design, reading, appearance).also(rendered::add)
             val duplicate = batch.render(size, design.copy(), reading, appearance.copy())
             assertSame(first, duplicate)
+            assertFalse(first.isMutable)
 
             val direct = UnlockArt.bitmap(size, design, reading, appearance).also(rendered::add)
             assertArrayEquals(pixels(direct), pixels(first))
@@ -144,11 +146,12 @@ class UnlockArtRefreshBatchTest {
     }
 
     @Test
+    @Config(sdk = [28, 35])
     fun damagedOrRecycledArtworkIsRenderedAgain() {
         val batch = UnlockArt.RefreshBatch()
         val first = batch.draw(classic)
         val expected = pixels(first)
-        first.eraseColor(0)
+        if (first.isMutable) first.eraseColor(0) else first.recycle()
         val replacement = batch.draw(classic)
         assertArrayEquals(expected, pixels(replacement))
         replacement.recycle()
@@ -156,7 +159,7 @@ class UnlockArtRefreshBatchTest {
         try {
             assertArrayEquals(expected, pixels(last))
         } finally {
-            first.recycle()
+            if (!first.isRecycled) first.recycle()
             last.recycle()
         }
     }

@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.util.SizeF
 import java.time.ZoneId
 import java.util.Locale
@@ -42,7 +43,10 @@ internal object UnlockArt {
             private val zone = reading.sleep?.let { ZoneId.systemDefault() }
             private val locale = reading.sleep?.let { Locale.getDefault(Locale.Category.FORMAT) }
 
-            val bitmap = UnlockArt.bitmap(size, design, reading, appearance)
+            // RemoteViews copies mutable bitmaps for each widget. Share that snapshot across IDs.
+            val bitmap = UnlockArt.bitmap(size, design, reading, appearance).let {
+                if (Build.VERSION.SDK_INT >= 31) it.asShared() else it
+            }
             val bytes = bitmap.allocationByteCount
             private val generation = bitmap.generationId
 
