@@ -110,6 +110,29 @@ class UnlockArtRefreshBatchTest {
     }
 
     @Test
+    fun repeatedSizeListsReuseTheTailWithinBothCacheLimits() {
+        fun checkReuse(sizes: List<SizeF>, retained: Int) {
+            val batch = UnlockArt.RefreshBatch()
+            fun draw() = sizes.map { size ->
+                batch.render(size, classic.design, classic.reading, classic.appearance, requestedSizes = sizes)
+            }
+            val first = draw()
+            val second = draw()
+            try {
+                for (i in sizes.indices) {
+                    if (i < sizes.size - retained) assertNotSame(first[i], second[i])
+                    else assertSame(first[i], second[i])
+                    assertArrayEquals(pixels(first[i]), pixels(second[i]))
+                }
+            } finally {
+                (first + second).distinct().forEach(Bitmap::recycle)
+            }
+        }
+        checkReuse(List(16) { SizeF(60f + it, 72f) }, retained = 8)
+        checkReuse(List(3) { SizeF(200f + it, 200f + it) }, retained = 2)
+    }
+
+    @Test
     fun byteBudgetEvictsLeastRecentWithoutRecyclingRemoteViewsArtwork() {
         val batch = UnlockArt.RefreshBatch()
         fun large(side: Float) = classic.copy(size = SizeF(side, side))

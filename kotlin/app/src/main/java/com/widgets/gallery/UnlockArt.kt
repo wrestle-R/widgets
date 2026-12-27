@@ -50,6 +50,9 @@ internal object UnlockArt {
             val bytes = bitmap.allocationByteCount
             private val generation = bitmap.generationId
 
+            fun matches(design: Design, reading: Reading, appearance: Appearance) =
+                this.reading === reading && this.design == design && this.appearance == appearance
+
             fun valid() = !bitmap.isRecycled && bitmap.generationId == generation &&
                 (reading.sleep == null ||
                     (zone == ZoneId.systemDefault() && locale == Locale.getDefault(Locale.Category.FORMAT)))
@@ -65,6 +68,7 @@ internal object UnlockArt {
             reading: Reading,
             appearance: Appearance,
             pour: Pour? = null,
+            requestedSizes: List<SizeF> = emptyList(),
         ): Bitmap {
             if (pour != null || design.id == "signal") {
                 return bitmap(size, design, reading, appearance, pour)
@@ -72,9 +76,7 @@ internal object UnlockArt {
 
             for (i in entries.lastIndex downTo 0) {
                 val entry = entries[i]
-                if (entry.size != size || entry.reading !== reading || entry.design != design ||
-                    entry.appearance != appearance
-                ) continue
+                if (entry.size != size || !entry.matches(design, reading, appearance)) continue
                 if (!entry.valid()) {
                     bytes -= entries.removeAt(i).bytes
                     break
@@ -86,6 +88,12 @@ internal object UnlockArt {
             val entry = Entry(size, design, reading, appearance)
             if (entry.bytes <= MAX_BYTES) {
                 while (entries.size >= MAX_ENTRIES || bytes + entry.bytes > MAX_BYTES) {
+                    // A long size list can evict its own later hits. Serve this miss uncached
+                    // when the oldest matching bitmap is still due in this widget's size order.
+                    val oldest = entries.first()
+                    if (oldest.matches(design, reading, appearance) &&
+                        requestedSizes.indexOf(oldest.size) > requestedSizes.indexOf(size)
+                    ) return entry.bitmap
                     bytes -= entries.removeAt(0).bytes
                 }
                 entries.add(entry)

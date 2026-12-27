@@ -318,13 +318,13 @@ internal object UnlockRefresh {
                         .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val design = kind.design(context, appearance.design)
+                val sizes = if (Build.VERSION.SDK_INT >= 31) sizes(options) else emptyList()
                 fun render(size: SizeF) = previewWidget(
                     context, design, reading, appearance, size, pour,
-                    renderBatch?.render(size, design, reading, appearance, pour),
+                    renderBatch?.render(size, design, reading, appearance, pour, sizes),
                 ).apply {
                     setOnClickPendingIntent(R.id.widget_art, click)
                 }
-                val sizes = if (Build.VERSION.SDK_INT >= 31) sizes(options) else emptyList()
                 val views = if (Build.VERSION.SDK_INT >= 31 && sizes.isNotEmpty()) {
                     RemoteViews(sizes.associateWith(::render))
                 } else {
