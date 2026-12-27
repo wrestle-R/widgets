@@ -22,10 +22,18 @@ internal fun historyDates(end: LocalDate, days: Int): List<LocalDate> =
 internal object DailyHistory {
     private fun prefs(context: Context) = context.getSharedPreferences("daily_history", Context.MODE_PRIVATE)
 
-    fun unlockTotals(context: Context): Map<LocalDate, Int> = prefs(context).all.mapNotNull { (key, value) ->
-        if (!key.startsWith("unlocks.") || value !is Int) null
-        else runCatching { LocalDate.parse(key.removePrefix("unlocks.")) to value }.getOrNull()
-    }.toMap()
+    // Unlock readings display and backfill at most a week. Older totals stay in
+    // preferences for the full history view and expire through trimHistoryKeys.
+    fun weeklyUnlockTotals(context: Context, day: LocalDate): MutableMap<LocalDate, Int> {
+        val saved = prefs(context).all
+        val totals = mutableMapOf<LocalDate, Int>()
+        for (offset in 0L..6L) {
+            val date = day.minusDays(offset)
+            val count = saved["unlocks.$date"] as? Int ?: continue
+            totals[date] = count
+        }
+        return totals
+    }
 
     fun read(context: Context, today: LocalDate, days: Int) =
         read(prefs(context).all, FeedReadings.reelHistory(context), today, days)

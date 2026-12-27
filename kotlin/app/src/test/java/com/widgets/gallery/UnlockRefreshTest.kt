@@ -3,8 +3,11 @@ package com.widgets.gallery
 import android.app.AppOpsManager
 import android.app.Application
 import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.os.Process
 import android.widget.ImageView
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,6 +21,31 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class UnlockRefreshTest {
+    @Test fun weeklyRefreshPreservesOlderHistoryAndUnknownDays() {
+        val app = RuntimeEnvironment.getApplication()
+        val ops = shadowOf(app.getSystemService(AppOpsManager::class.java))
+        ops.setMode(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
+        val day = LocalDate.now()
+        val saved = app.getSharedPreferences("daily_history", Context.MODE_PRIVATE)
+        saved.edit()
+            .putInt("unlocks.${day.minusDays(89)}", 35)
+            .putInt("unlocks.${day.minusDays(7)}", 42)
+            .putInt("unlocks.${day.minusDays(6)}", 13)
+            .putInt("unlocks.${day.minusDays(2)}", 0)
+            .putInt("unlocks.$day", 9)
+            .apply()
+
+        val reading = DailyHistory.capture(app).unlocks
+        assertEquals(listOf(13, null, null, null, 0, null, 9), reading.buckets)
+        val history = DailyHistory.read(app, day, HISTORY_DAYS)
+        assertEquals(35, history.first().unlocks)
+        assertEquals(42, history[HISTORY_DAYS - 8].unlocks)
+        assertEquals(9, history.last().unlocks)
+
+        val midnight = Readings.read(app, day, day.atStartOfDay(ZoneId.of("UTC")).toInstant(), ZoneId.of("UTC"))
+        assertEquals(listOf(13, null, null, null, 0, null, 0), midnight.buckets)
+    }
+
     @Test fun unchangedWidgetDoesNotHideAStaleSiblingAfterPermissionChange() {
         val app = RuntimeEnvironment.getApplication()
         val widgets = shadowOf(AppWidgetManager.getInstance(app))

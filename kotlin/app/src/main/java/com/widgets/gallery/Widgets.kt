@@ -88,7 +88,8 @@ internal object Readings {
         val start = day.minusDays((historyDays.coerceIn(1, 7) - 1).toLong()).atStartOfDay(zone).toInstant().toEpochMilli()
         val end = minOf(now.toEpochMilli(), day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
         if (end == start) {
-            val totals = DailyHistory.unlockTotals(context) + (day to 0)
+            val totals = DailyHistory.weeklyUnlockTotals(context, day)
+            totals[day] = 0
             return Reading(0, weeklyUnlocks(day, totals, 0), "Unlocks today", dailyUnlocks = totals)
         }
         val events = usageEvents(context, start, end, intArrayOf(UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN))
@@ -102,7 +103,7 @@ internal object Readings {
                 }
             }
         }
-        val totals = DailyHistory.unlockTotals(context).toMutableMap()
+        val totals = DailyHistory.weeklyUnlockTotals(context, day)
         for ((date, total) in dailyUnlockTotals(samples, zone)) {
             // Retained OS events may cover only part of the oldest available day.
             totals[date] = maxOf(total, totals[date] ?: 0)
